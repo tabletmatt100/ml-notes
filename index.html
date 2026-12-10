@@ -848,6 +848,70 @@
       opacity: 1;
     }
 
+    /* Inline Collapsible Details/Summary Block */
+    .block-details {
+      margin: 14px 0;
+    }
+
+    .note-details {
+      border: 1px solid var(--border-mid);
+      border-radius: 6px;
+      background: var(--bg);
+      overflow: hidden;
+    }
+
+    .note-details > summary {
+      padding: 8px 12px;
+      background: var(--surface);
+      color: var(--text);
+      font-family: var(--font-ui);
+      font-size: 0.92em;
+      font-weight: 600;
+      cursor: pointer;
+      list-style: none;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      user-select: none;
+    }
+
+    .note-details > summary::-webkit-details-marker {
+      display: none;
+    }
+
+    .note-details > summary::before {
+      content: '▸';
+      font-size: 0.9em;
+      color: var(--muted);
+      display: inline-block;
+      transition: transform 0.12s ease;
+    }
+
+    .note-details[open] > summary::before {
+      transform: rotate(90deg);
+    }
+
+    .note-details[open] > summary {
+      border-bottom: 1px solid var(--border-light);
+    }
+
+    .note-details-body {
+      padding: 10px 14px;
+    }
+
+    .note-details-body .block-text:first-child {
+      margin-top: 0;
+    }
+
+    .block-details .table-controls {
+      opacity: 0.65;
+    }
+
+    .block-details:focus-within .table-controls,
+    .block-details:hover .table-controls {
+      opacity: 1;
+    }
+
     /* ---------- Ask Gemini Popup (Matches matt-learning/common.css) ---------- */
     #gemini-ask-overlay {
       display: none;
@@ -1172,6 +1236,7 @@
         <span class="kbd">Ctrl+B</span><span>Toggle sidebar</span>
         <span class="kbd">Alt+N</span><span>New document</span>
         <span class="kbd">Alt+T</span><span>Insert inline tabs</span>
+        <span class="kbd">Alt+D</span><span>Insert collapsible</span>
         <span class="kbd">Ctrl+←/→</span><span>Switch inline tab</span>
         <span class="kbd">Ctrl+Z</span><span>Undo (incl. AI)</span>
         <span class="kbd">Ctrl+/-</span><span>Font size</span>
@@ -1747,26 +1812,38 @@
         bar.appendChild(addBtn);
       }
 
-      function findBlockLoc(tab, blockId) {
-        if (!tab || !Array.isArray(tab.blocks)) { return null; }
-        for (var i = 0; i < tab.blocks.length; i++) {
-          var b = tab.blocks[i];
+      function findBlockLocInList(list, blockId, parentContainer, parentIndex) {
+        if (!Array.isArray(list)) { return null; }
+        for (var i = 0; i < list.length; i++) {
+          var b = list[i];
           if (b.id === blockId) {
-            return { list: tab.blocks, index: i, block: b, parentTabs: null, parentIndex: -1, subTab: null };
+            return {
+              list: list,
+              index: i,
+              block: b,
+              parentContainer: parentContainer || null,
+              parentTabs: (parentContainer && parentContainer.type === 'tabs') ? parentContainer : null,
+              parentIndex: typeof parentIndex === 'number' ? parentIndex : -1
+            };
           }
           if (b.type === 'tabs' && Array.isArray(b.tabs)) {
             for (var t = 0; t < b.tabs.length; t++) {
               var sub = b.tabs[t];
-              if (!Array.isArray(sub.blocks)) { continue; }
-              for (var j = 0; j < sub.blocks.length; j++) {
-                if (sub.blocks[j].id === blockId) {
-                  return { list: sub.blocks, index: j, block: sub.blocks[j], parentTabs: b, parentIndex: i, subTab: sub };
-                }
-              }
+              var foundT = findBlockLocInList(sub.blocks, blockId, b, i);
+              if (foundT) { return foundT; }
             }
+          }
+          if (b.type === 'details' && Array.isArray(b.blocks)) {
+            var foundD = findBlockLocInList(b.blocks, blockId, b, i);
+            if (foundD) { return foundD; }
           }
         }
         return null;
+      }
+
+      function findBlockLoc(tab, blockId) {
+        if (!tab || !Array.isArray(tab.blocks)) { return null; }
+        return findBlockLocInList(tab.blocks, blockId, null, -1);
       }
 
       function renderEditor(focusTarget) {
@@ -1799,6 +1876,9 @@
         }
         if (block.type === 'tabs') {
           return buildTabsBlock(block, idx, tab);
+        }
+        if (block.type === 'details') {
+          return buildDetailsBlock(block, idx, tab);
         }
         if (block.type === 'code') {
           return buildCodeBlock(block, idx, tab);
@@ -1953,6 +2033,95 @@
         ctrls.appendChild(renTabCtrl);
         ctrls.appendChild(delTabCtrl);
         ctrls.appendChild(delWidgetCtrl);
+        wrap.appendChild(ctrls);
+
+        return wrap;
+      }
+
+      function buildDetailsBlock(block, idx, tab) {
+        if (!Array.isArray(block.blocks) || block.blocks.length === 0) {
+          block.blocks = [{ id: uid('b'), type: 'text', text: '', createdAt: Date.now() }];
+        }
+        var wrap = document.createElement('div');
+        wrap.className = 'block block-details';
+        wrap.setAttribute('data-block-id', block.id);
+
+        var details = document.createElement('details');
+        details.className = 'note-details';
+        if (block.open !== false) {
+          details.open = true;
+        }
+
+        var summary = document.createElement('summary');
+        summary.innerHTML = renderInlineMarkdown(block.summary || 'Details');
+        renderMathIn(summary);
+        summary.title = 'Click to toggle · Double-click to rename';
+
+        summary.addEventListener('dblclick', function (e) {
+          e.preventDefault();
+          e.stopPropagation();
+          var next = window.prompt('Rename collapsible summary:', block.summary || '');
+          if (next !== null && next.trim()) {
+            pushUndo(getActiveDoc(), 'Rename collapsible section', false);
+            block.summary = next.trim();
+            saveState();
+            renderEditor();
+          }
+        });
+
+        details.addEventListener('toggle', function () {
+          block.open = Boolean(details.open);
+          saveState();
+        });
+
+        details.appendChild(summary);
+
+        var body = document.createElement('div');
+        body.className = 'note-details-body';
+        renumberOrderedLists(block.blocks);
+        block.blocks.forEach(function (childBlk, cIdx) {
+          body.appendChild(buildBlockElement(childBlk, cIdx, { blocks: block.blocks }));
+        });
+        details.appendChild(body);
+        wrap.appendChild(details);
+
+        var ctrls = document.createElement('div');
+        ctrls.className = 'table-controls';
+
+        var renBtn = document.createElement('button');
+        renBtn.type = 'button';
+        renBtn.className = 'table-ctrl-btn';
+        renBtn.textContent = 'rename summary';
+        renBtn.addEventListener('click', function () {
+          var next = window.prompt('Rename collapsible summary:', block.summary || '');
+          if (next !== null && next.trim()) {
+            pushUndo(getActiveDoc(), 'Rename collapsible section', false);
+            block.summary = next.trim();
+            saveState();
+            renderEditor();
+          }
+        });
+
+        var delBtn = document.createElement('button');
+        delBtn.type = 'button';
+        delBtn.className = 'table-ctrl-btn';
+        delBtn.textContent = 'delete section';
+        delBtn.addEventListener('click', function () {
+          var doc = getActiveDoc();
+          var curTab = getActiveTab(doc);
+          var loc = findBlockLoc(curTab, block.id);
+          if (!loc) { return; }
+          pushUndo(doc, 'Delete collapsible section', false);
+          loc.list.splice(loc.index, 1);
+          if (loc.list.length === 0) {
+            loc.list.push({ id: uid('b'), type: 'text', text: '', createdAt: Date.now() });
+          }
+          saveState();
+          renderEditor({ blockId: loc.list[Math.max(0, loc.index - 1)].id, caret: 'end' });
+        });
+
+        ctrls.appendChild(renBtn);
+        ctrls.appendChild(delBtn);
         wrap.appendChild(ctrls);
 
         return wrap;
@@ -2479,6 +2648,14 @@
             var targetChild = caret === 'end' ? sub.blocks[sub.blocks.length - 1] : sub.blocks[0];
             focusBlock(targetChild.id, caret);
           }
+        } else if (block.type === 'details' && Array.isArray(block.blocks) && block.blocks.length > 0) {
+          if (block.open === false) {
+            var detSummary = document.querySelector('[data-block-id="' + block.id + '"] > details > summary');
+            if (detSummary) { detSummary.focus(); }
+          } else {
+            var targetDetChild = caret === 'end' ? block.blocks[block.blocks.length - 1] : block.blocks[0];
+            focusBlock(targetDetChild.id, caret);
+          }
         }
       }
 
@@ -2507,8 +2684,8 @@
           return;
         }
 
-        /* Ctrl+Enter inside an inline tab widget exits to a new line right below the widget */
-        if (loc.parentTabs && e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+        /* Ctrl+Enter inside an inline tab or details widget exits to a new line right below the widget */
+        if (loc.parentContainer && e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
           e.preventDefault();
           var nbExit = { id: uid('b'), type: 'text', text: '', createdAt: Date.now() };
           tab.blocks.splice(loc.parentIndex + 1, 0, nbExit);
@@ -2610,7 +2787,7 @@
             if (idx > 0) {
               e.preventDefault();
               focusBlock(list[idx - 1].id, 'end');
-            } else if (loc.parentTabs && loc.parentIndex > 0) {
+            } else if (loc.parentContainer && loc.parentIndex > 0) {
               e.preventDefault();
               focusBlock(tab.blocks[loc.parentIndex - 1].id, 'end');
             }
@@ -2624,7 +2801,7 @@
             if (idx < list.length - 1) {
               e.preventDefault();
               focusBlock(list[idx + 1].id, 'start');
-            } else if (loc.parentTabs) {
+            } else if (loc.parentContainer) {
               e.preventDefault();
               if (loc.parentIndex < tab.blocks.length - 1) {
                 focusBlock(tab.blocks[loc.parentIndex + 1].id, 'start');
@@ -2681,6 +2858,9 @@
               out.push(pad + '  Tab ' + (sIdx + 1) + ' "' + sub.title + '"' + (sIdx === (b.activeIndex || 0) ? ' [ACTIVE]' : '') + ':');
               out = out.concat(serializeBlockList(sub.blocks, pad + '    '));
             });
+          } else if (b.type === 'details') {
+            out.push(pad + '[' + b.id + '] (collapsible details, summary="' + (b.summary || 'Details') + '", ' + (b.open === false ? 'collapsed' : 'open') + '):');
+            out = out.concat(serializeBlockList(b.blocks, pad + '  '));
           }
         });
         return out;
@@ -2768,12 +2948,14 @@
           '- {"type": "math", "tex": "..."}  (display LaTeX WITHOUT $$ delimiters)',
           '- {"type": "table", "headers": ["Col1", "Col2"], "rows": [["r1c1", "r1c2"]]}  (cells can contain inline $latex$)',
           '- {"type": "tabs", "tabs": [{"title": "Tab 1", "blocks": [BLOCK, ...]}, {"title": "Tab 2", "blocks": [BLOCK, ...]}]}  (inline tab widget right inside the document, like tables! Each tab holds blocks: text, math, table, code)',
+          '- {"type": "details", "summary": "Section Title", "open": false, "blocks": [BLOCK, ...]}  (collapsible HTML <details><summary> section! Holds blocks: text, math, table, code, tabs)',
           '- {"type": "code", "lang": "python", "code": "..."}',
           '',
           'IMPORTANT RULES FOR EDITS:',
           '- ALWAYS remove or replace the trigger block ([' + triggerBlockId + ']) so the user\'s command line does not remain in the notes.',
           '- Prefer targeted replace/insert_after/delete ops over replace_tab whenever possible so concurrent user typing elsewhere in the document is preserved.',
           '- When asked to make tabs or put content into tabs (e.g. "make tabs for intuition and math", "put this into tabs"), insert an inline {"type": "tabs", "tabs": [...]} block right in the document using replace or insert_after.',
+          '- When asked to make a collapsible section, dropdown, toggle, or details/summary (e.g. "put this proof in a collapsible section"), insert a {"type": "details", "summary": "...", "open": false, "blocks": [...]} block.',
           '- When asked to insert or render an equation/formula (e.g. "insert softmax equation", "equation for cross entropy", "render as latex"), insert ONLY the {"type": "math", "tex": "..."} block—DO NOT add any introductory text, label, heading, or explanation before or after it unless the user explicitly asks for an explanation.',
           '- Same for tables, tabs, or code: insert ONLY the requested block(s) with no filler text like "Here is..." or extra titles unless asked.',
           '- Escape all LaTeX backslashes properly for valid JSON (e.g. "\\\\frac{1}{\\\\sqrt{d_k}}", "\\\\theta", "\\\\text{...}").'
@@ -2871,6 +3053,27 @@
               type: 'tabs',
               activeIndex: Math.max(0, Math.min(normTabs.length - 1, Number(b.activeIndex) || 0)),
               tabs: normTabs,
+              createdAt: now
+            };
+          }
+          if (b.type === 'details') {
+            var detBlocks = [];
+            if (Array.isArray(b.blocks)) {
+              detBlocks = normalizeBlocks(b.blocks);
+            } else if (typeof b.content === 'string' || typeof b.text === 'string') {
+              detBlocks = String(b.content || b.text || '').split('\n').map(function (ln) {
+                return { id: uid('b'), type: 'text', text: ln, createdAt: now };
+              });
+            }
+            if (detBlocks.length === 0) {
+              detBlocks = [{ id: uid('b'), type: 'text', text: '', createdAt: now }];
+            }
+            return {
+              id: uid('b'),
+              type: 'details',
+              summary: String(b.summary || b.title || 'Details'),
+              open: b.open !== false,
+              blocks: detBlocks,
               createdAt: now
             };
           }
@@ -3513,6 +3716,35 @@
         renderEditor({ blockId: firstChild.id, caret: 0 });
       }
 
+      function insertDetailsBlock() {
+        var doc = getActiveDoc();
+        var tab = getActiveTab(doc);
+        pushUndo(doc, 'Insert collapsible section', false);
+        var now = Date.now();
+        var firstChild = { id: uid('b'), type: 'text', text: '', createdAt: now };
+        var detBlk = {
+          id: uid('b'),
+          type: 'details',
+          summary: 'Details',
+          open: true,
+          blocks: [firstChild],
+          createdAt: now
+        };
+        var insertAt = tab.blocks.length;
+        if (focusedBlockId) {
+          var loc = findBlockLoc(tab, focusedBlockId);
+          if (loc) {
+            insertAt = loc.parentContainer ? (loc.parentIndex + 1) : (loc.index + 1);
+          }
+        }
+        tab.blocks.splice(insertAt, 0, detBlk);
+        if (insertAt === tab.blocks.length - 1) {
+          tab.blocks.push({ id: uid('b'), type: 'text', text: '', createdAt: now + 1 });
+        }
+        saveState();
+        renderEditor({ blockId: firstChild.id, caret: 0 });
+      }
+
       function addSubtab(title) {
         var doc = getActiveDoc();
         pushUndo(doc, 'Add tab', false);
@@ -3724,6 +3956,13 @@
           if (e.altKey && !mod && e.key.toLowerCase() === 't') {
             e.preventDefault();
             insertInlineTabsBlock();
+            return;
+          }
+
+          /* Alt+D: insert a collapsible details/summary block right after current block */
+          if (e.altKey && !mod && e.key.toLowerCase() === 'd') {
+            e.preventDefault();
+            insertDetailsBlock();
             return;
           }
 
