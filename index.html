@@ -756,6 +756,98 @@
       color: var(--text);
     }
 
+    /* Inline Tab Widget Block */
+    .block-tabs {
+      margin: 14px 0;
+    }
+
+    .inline-tabs-box {
+      border: 1px solid var(--border-mid);
+      border-radius: 6px;
+      background: var(--bg);
+      overflow: hidden;
+    }
+
+    .inline-tabs-header {
+      display: flex;
+      align-items: center;
+      gap: 2px;
+      padding: 5px 6px 0 6px;
+      background: var(--surface);
+      border-bottom: 1px solid var(--border-light);
+      overflow-x: auto;
+    }
+
+    .inline-tab-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 5px 12px;
+      border: 1px solid transparent;
+      border-bottom: none;
+      border-radius: 4px 4px 0 0;
+      background: transparent;
+      color: var(--muted);
+      font-family: var(--font-ui);
+      font-size: 13px;
+      font-weight: 500;
+      cursor: pointer;
+      white-space: nowrap;
+      margin-bottom: -1px;
+    }
+
+    .inline-tab-btn:hover {
+      color: var(--text);
+      background: var(--surface-2);
+    }
+
+    .inline-tab-btn.active {
+      background: var(--bg);
+      color: var(--text);
+      font-weight: 600;
+      border-color: var(--border-light);
+      border-bottom: 1px solid var(--bg);
+    }
+
+    .inline-tab-add {
+      width: 24px;
+      height: 24px;
+      border: none;
+      background: transparent;
+      color: var(--muted);
+      border-radius: 4px;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 15px;
+      margin-left: 2px;
+      margin-bottom: 3px;
+      flex-shrink: 0;
+    }
+
+    .inline-tab-add:hover {
+      background: var(--surface-2);
+      color: var(--text);
+    }
+
+    .inline-tabs-body {
+      padding: 10px 14px;
+    }
+
+    .inline-tabs-body .block-text:first-child {
+      margin-top: 0;
+    }
+
+    .block-tabs .table-controls {
+      opacity: 0.65;
+    }
+
+    .block-tabs:focus-within .table-controls,
+    .block-tabs:hover .table-controls {
+      opacity: 1;
+    }
+
     /* ---------- Ask Gemini Popup (Matches matt-learning/common.css) ---------- */
     #gemini-ask-overlay {
       display: none;
@@ -1079,8 +1171,8 @@
         <span class="kbd">line;</span><span>Trigger Gemini AI</span>
         <span class="kbd">Ctrl+B</span><span>Toggle sidebar</span>
         <span class="kbd">Alt+N</span><span>New document</span>
-        <span class="kbd">Alt+T</span><span>New in-doc tab</span>
-        <span class="kbd">Alt+1-9</span><span>Switch in-doc tab</span>
+        <span class="kbd">Alt+T</span><span>Insert inline tabs</span>
+        <span class="kbd">Ctrl+←/→</span><span>Switch inline tab</span>
         <span class="kbd">Ctrl+Z</span><span>Undo (incl. AI)</span>
         <span class="kbd">Ctrl+/-</span><span>Font size</span>
       </div>
@@ -1655,6 +1747,28 @@
         bar.appendChild(addBtn);
       }
 
+      function findBlockLoc(tab, blockId) {
+        if (!tab || !Array.isArray(tab.blocks)) { return null; }
+        for (var i = 0; i < tab.blocks.length; i++) {
+          var b = tab.blocks[i];
+          if (b.id === blockId) {
+            return { list: tab.blocks, index: i, block: b, parentTabs: null, parentIndex: -1, subTab: null };
+          }
+          if (b.type === 'tabs' && Array.isArray(b.tabs)) {
+            for (var t = 0; t < b.tabs.length; t++) {
+              var sub = b.tabs[t];
+              if (!Array.isArray(sub.blocks)) { continue; }
+              for (var j = 0; j < sub.blocks.length; j++) {
+                if (sub.blocks[j].id === blockId) {
+                  return { list: sub.blocks, index: j, block: sub.blocks[j], parentTabs: b, parentIndex: i, subTab: sub };
+                }
+              }
+            }
+          }
+        }
+        return null;
+      }
+
       function renderEditor(focusTarget) {
         var container = document.getElementById('editor-container');
         if (!container) { return; }
@@ -1683,10 +1797,165 @@
         if (block.type === 'table') {
           return buildTableBlock(block, idx, tab);
         }
+        if (block.type === 'tabs') {
+          return buildTabsBlock(block, idx, tab);
+        }
         if (block.type === 'code') {
           return buildCodeBlock(block, idx, tab);
         }
         return buildTextBlock(block, idx, tab);
+      }
+
+      function buildTabsBlock(block, idx, tab) {
+        if (!Array.isArray(block.tabs) || block.tabs.length === 0) {
+          block.tabs = [
+            { id: uid('it'), title: 'Tab 1', blocks: [{ id: uid('b'), type: 'text', text: '', createdAt: Date.now() }] },
+            { id: uid('it'), title: 'Tab 2', blocks: [{ id: uid('b'), type: 'text', text: '', createdAt: Date.now() }] }
+          ];
+        }
+        var activeIdx = Math.max(0, Math.min(block.tabs.length - 1, Number(block.activeIndex) || 0));
+        block.activeIndex = activeIdx;
+
+        var wrap = document.createElement('div');
+        wrap.className = 'block block-tabs';
+        wrap.setAttribute('data-block-id', block.id);
+
+        var box = document.createElement('div');
+        box.className = 'inline-tabs-box';
+
+        var header = document.createElement('div');
+        header.className = 'inline-tabs-header';
+        header.setAttribute('role', 'tablist');
+
+        block.tabs.forEach(function (sub, sIdx) {
+          if (!Array.isArray(sub.blocks) || sub.blocks.length === 0) {
+            sub.blocks = [{ id: uid('b'), type: 'text', text: '', createdAt: Date.now() }];
+          }
+          var btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'inline-tab-btn' + (sIdx === activeIdx ? ' active' : '');
+          btn.setAttribute('role', 'tab');
+          btn.setAttribute('aria-selected', sIdx === activeIdx ? 'true' : 'false');
+          btn.title = 'Click to switch · Double-click to rename';
+          btn.textContent = sub.title || ('Tab ' + (sIdx + 1));
+
+          btn.addEventListener('click', function () {
+            if (block.activeIndex === sIdx) { return; }
+            block.activeIndex = sIdx;
+            focusedBlockId = null;
+            saveState();
+            renderEditor();
+          });
+
+          btn.addEventListener('dblclick', function (e) {
+            e.stopPropagation();
+            var next = window.prompt('Rename tab:', sub.title || '');
+            if (next !== null && next.trim()) {
+              pushUndo(getActiveDoc(), 'Rename inline tab', false);
+              sub.title = next.trim();
+              saveState();
+              renderEditor();
+            }
+          });
+
+          header.appendChild(btn);
+        });
+
+        var addBtn = document.createElement('button');
+        addBtn.type = 'button';
+        addBtn.className = 'inline-tab-add';
+        addBtn.title = 'Add tab';
+        addBtn.setAttribute('aria-label', 'Add tab');
+        addBtn.textContent = '+';
+        addBtn.addEventListener('click', function () {
+          pushUndo(getActiveDoc(), 'Add inline tab', false);
+          var nb = { id: uid('b'), type: 'text', text: '', createdAt: Date.now() };
+          block.tabs.push({ id: uid('it'), title: 'Tab ' + (block.tabs.length + 1), blocks: [nb] });
+          block.activeIndex = block.tabs.length - 1;
+          saveState();
+          renderEditor({ blockId: nb.id, caret: 0 });
+        });
+        header.appendChild(addBtn);
+        box.appendChild(header);
+
+        var body = document.createElement('div');
+        body.className = 'inline-tabs-body';
+        var activeSub = block.tabs[activeIdx];
+        renumberOrderedLists(activeSub.blocks);
+        activeSub.blocks.forEach(function (childBlk, cIdx) {
+          body.appendChild(buildBlockElement(childBlk, cIdx, { blocks: activeSub.blocks }));
+        });
+        box.appendChild(body);
+        wrap.appendChild(box);
+
+        var ctrls = document.createElement('div');
+        ctrls.className = 'table-controls';
+
+        var addTabCtrl = document.createElement('button');
+        addTabCtrl.type = 'button';
+        addTabCtrl.className = 'table-ctrl-btn';
+        addTabCtrl.textContent = '+ tab';
+        addTabCtrl.addEventListener('click', function () {
+          pushUndo(getActiveDoc(), 'Add inline tab', false);
+          var nb = { id: uid('b'), type: 'text', text: '', createdAt: Date.now() };
+          block.tabs.push({ id: uid('it'), title: 'Tab ' + (block.tabs.length + 1), blocks: [nb] });
+          block.activeIndex = block.tabs.length - 1;
+          saveState();
+          renderEditor({ blockId: nb.id, caret: 0 });
+        });
+
+        var renTabCtrl = document.createElement('button');
+        renTabCtrl.type = 'button';
+        renTabCtrl.className = 'table-ctrl-btn';
+        renTabCtrl.textContent = 'rename tab';
+        renTabCtrl.addEventListener('click', function () {
+          var next = window.prompt('Rename tab:', activeSub.title || '');
+          if (next !== null && next.trim()) {
+            pushUndo(getActiveDoc(), 'Rename inline tab', false);
+            activeSub.title = next.trim();
+            saveState();
+            renderEditor();
+          }
+        });
+
+        var delTabCtrl = document.createElement('button');
+        delTabCtrl.type = 'button';
+        delTabCtrl.className = 'table-ctrl-btn';
+        delTabCtrl.textContent = '- tab';
+        delTabCtrl.addEventListener('click', function () {
+          if (block.tabs.length <= 1) { return; }
+          pushUndo(getActiveDoc(), 'Remove inline tab', false);
+          block.tabs.splice(activeIdx, 1);
+          block.activeIndex = Math.max(0, activeIdx - 1);
+          saveState();
+          renderEditor();
+        });
+
+        var delWidgetCtrl = document.createElement('button');
+        delWidgetCtrl.type = 'button';
+        delWidgetCtrl.className = 'table-ctrl-btn';
+        delWidgetCtrl.textContent = 'delete tabs';
+        delWidgetCtrl.addEventListener('click', function () {
+          var doc = getActiveDoc();
+          var curTab = getActiveTab(doc);
+          var curIdx = curTab.blocks.findIndex(function (b) { return b.id === block.id; });
+          if (curIdx === -1) { return; }
+          pushUndo(doc, 'Delete tabs widget', false);
+          curTab.blocks.splice(curIdx, 1);
+          if (curTab.blocks.length === 0) {
+            curTab.blocks.push({ id: uid('b'), type: 'text', text: '', createdAt: Date.now() });
+          }
+          saveState();
+          renderEditor({ blockId: curTab.blocks[Math.max(0, curIdx - 1)].id, caret: 'end' });
+        });
+
+        ctrls.appendChild(addTabCtrl);
+        ctrls.appendChild(renTabCtrl);
+        ctrls.appendChild(delTabCtrl);
+        ctrls.appendChild(delWidgetCtrl);
+        wrap.appendChild(ctrls);
+
+        return wrap;
       }
 
       function buildTextBlock(block, idx, tab) {
@@ -1743,9 +2012,9 @@
               /* Re-render just this block into view mode */
               var doc = getActiveDoc();
               var curTab = getActiveTab(doc);
-              var curIdx = curTab.blocks.findIndex(function (b) { return b.id === block.id; });
-              if (curIdx !== -1 && wrap.parentNode) {
-                var viewEl = buildTextBlock(block, curIdx, curTab);
+              var loc = findBlockLoc(curTab, block.id);
+              if (loc && wrap.parentNode) {
+                var viewEl = buildTextBlock(block, loc.index, { blocks: loc.list });
                 wrap.parentNode.replaceChild(viewEl, wrap);
               }
             }
@@ -2150,9 +2419,11 @@
       function focusBlock(blockId, caret) {
         var doc = getActiveDoc();
         var tab = getActiveTab(doc);
-        var idx = tab.blocks.findIndex(function (b) { return b.id === blockId; });
-        if (idx === -1) { return; }
-        var block = tab.blocks[idx];
+        var loc = findBlockLoc(tab, blockId);
+        if (!loc) { return; }
+        var block = loc.block;
+        var list = loc.list;
+        var idx = loc.index;
 
         if (block.type === 'text' && !block.pendingAi) {
           var prevId = focusedBlockId;
@@ -2161,9 +2432,9 @@
           /* Swap previous focused block back to view mode if different */
           if (prevId && prevId !== block.id) {
             var prevWrap = document.querySelector('[data-block-id="' + prevId + '"]');
-            var prevIdx = tab.blocks.findIndex(function (b) { return b.id === prevId; });
-            if (prevWrap && prevWrap.parentNode && prevIdx !== -1) {
-              prevWrap.parentNode.replaceChild(buildTextBlock(tab.blocks[prevIdx], prevIdx, tab), prevWrap);
+            var prevLoc = findBlockLoc(tab, prevId);
+            if (prevWrap && prevWrap.parentNode && prevLoc) {
+              prevWrap.parentNode.replaceChild(buildTextBlock(prevLoc.block, prevLoc.index, { blocks: prevLoc.list }), prevWrap);
             }
           }
 
@@ -2171,7 +2442,7 @@
           if (!wrap) { return; }
           var ta = wrap.querySelector('.block-input');
           if (!ta) {
-            var editWrap = buildTextBlock(block, idx, tab);
+            var editWrap = buildTextBlock(block, idx, { blocks: list });
             wrap.parentNode.replaceChild(editWrap, wrap);
             ta = editWrap.querySelector('.block-input');
           }
@@ -2202,6 +2473,12 @@
           } else {
             focusTableCell(block.id, -1, 0);
           }
+        } else if (block.type === 'tabs' && Array.isArray(block.tabs) && block.tabs.length > 0) {
+          var sub = block.tabs[Math.max(0, Math.min(block.tabs.length - 1, Number(block.activeIndex) || 0))];
+          if (sub && sub.blocks && sub.blocks.length > 0) {
+            var targetChild = caret === 'end' ? sub.blocks[sub.blocks.length - 1] : sub.blocks[0];
+            focusBlock(targetChild.id, caret);
+          }
         }
       }
 
@@ -2209,8 +2486,36 @@
       function handleTextBlockKeydown(e, block, ta) {
         var doc = getActiveDoc();
         var tab = getActiveTab(doc);
-        var idx = tab.blocks.findIndex(function (b) { return b.id === block.id; });
-        if (idx === -1) { return; }
+        var loc = findBlockLoc(tab, block.id);
+        if (!loc) { return; }
+        var list = loc.list;
+        var idx = loc.index;
+
+        /* Ctrl+ArrowLeft / Ctrl+ArrowRight inside an inline tab widget switches its tabs */
+        if (loc.parentTabs && (e.ctrlKey || e.metaKey) && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
+          e.preventDefault();
+          var pTabs = loc.parentTabs;
+          var count = pTabs.tabs.length;
+          if (count > 1) {
+            var curA = Number(pTabs.activeIndex) || 0;
+            pTabs.activeIndex = e.key === 'ArrowRight' ? (curA + 1) % count : (curA - 1 + count) % count;
+            var nextSub = pTabs.tabs[pTabs.activeIndex];
+            var nextId = nextSub && nextSub.blocks && nextSub.blocks[0] ? nextSub.blocks[0].id : null;
+            saveState();
+            renderEditor(nextId ? { blockId: nextId, caret: 'end' } : null);
+          }
+          return;
+        }
+
+        /* Ctrl+Enter inside an inline tab widget exits to a new line right below the widget */
+        if (loc.parentTabs && e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+          e.preventDefault();
+          var nbExit = { id: uid('b'), type: 'text', text: '', createdAt: Date.now() };
+          tab.blocks.splice(loc.parentIndex + 1, 0, nbExit);
+          saveState();
+          renderEditor({ blockId: nbExit.id, caret: 0 });
+          return;
+        }
 
         if (e.key === 'Enter' && !e.shiftKey) {
           e.preventDefault();
@@ -2226,7 +2531,7 @@
             if (!olMatch[2].trim() && !after.trim()) {
               /* Empty list item -> exit list */
               block.text = '';
-              renumberOrderedLists(tab.blocks);
+              renumberOrderedLists(list);
               saveState();
               renderEditor({ blockId: block.id, caret: 0 });
               return;
@@ -2234,8 +2539,8 @@
             var nextNum = parseInt(olMatch[1], 10) + 1;
             block.text = before;
             var newOlBlock = { id: uid('b'), type: 'text', text: nextNum + '. ' + after, createdAt: Date.now() };
-            tab.blocks.splice(idx + 1, 0, newOlBlock);
-            renumberOrderedLists(tab.blocks);
+            list.splice(idx + 1, 0, newOlBlock);
+            renumberOrderedLists(list);
             saveState();
             renderEditor({ blockId: newOlBlock.id, caret: (String(nextNum).length + 2) });
             return;
@@ -2252,7 +2557,7 @@
             }
             block.text = before;
             var newUlBlock = { id: uid('b'), type: 'text', text: ulMatch[1] + ' ' + after, createdAt: Date.now() };
-            tab.blocks.splice(idx + 1, 0, newUlBlock);
+            list.splice(idx + 1, 0, newUlBlock);
             saveState();
             renderEditor({ blockId: newUlBlock.id, caret: 2 });
             return;
@@ -2261,7 +2566,7 @@
           /* Normal line split */
           block.text = before;
           var nextBlock = { id: uid('b'), type: 'text', text: after, createdAt: Date.now() };
-          tab.blocks.splice(idx + 1, 0, nextBlock);
+          list.splice(idx + 1, 0, nextBlock);
           saveState();
           renderEditor({ blockId: nextBlock.id, caret: 0 });
           return;
@@ -2272,7 +2577,7 @@
           if (/^(\d+\.\s|[-*]\s)/.test(block.text)) {
             e.preventDefault();
             block.text = block.text.replace(/^(\d+\.\s|[-*]\s)/, '');
-            renumberOrderedLists(tab.blocks);
+            renumberOrderedLists(list);
             saveState();
             renderEditor({ blockId: block.id, caret: 0 });
             return;
@@ -2280,16 +2585,16 @@
 
           if (idx > 0) {
             e.preventDefault();
-            var prev = tab.blocks[idx - 1];
+            var prev = list[idx - 1];
             if (prev.type === 'text' && !prev.pendingAi) {
               var joinPos = (prev.text || '').length;
               prev.text = (prev.text || '') + (block.text || '');
-              tab.blocks.splice(idx, 1);
-              renumberOrderedLists(tab.blocks);
+              list.splice(idx, 1);
+              renumberOrderedLists(list);
               saveState();
               renderEditor({ blockId: prev.id, caret: joinPos });
             } else if (!block.text) {
-              tab.blocks.splice(idx, 1);
+              list.splice(idx, 1);
               saveState();
               renderEditor({ blockId: prev.id, caret: 'end' });
             } else {
@@ -2301,18 +2606,35 @@
 
         if (e.key === 'ArrowUp') {
           var beforeCaret = ta.value.slice(0, ta.selectionStart);
-          if (beforeCaret.indexOf('\n') === -1 && idx > 0) {
-            e.preventDefault();
-            focusBlock(tab.blocks[idx - 1].id, 'end');
+          if (beforeCaret.indexOf('\n') === -1) {
+            if (idx > 0) {
+              e.preventDefault();
+              focusBlock(list[idx - 1].id, 'end');
+            } else if (loc.parentTabs && loc.parentIndex > 0) {
+              e.preventDefault();
+              focusBlock(tab.blocks[loc.parentIndex - 1].id, 'end');
+            }
           }
           return;
         }
 
         if (e.key === 'ArrowDown') {
           var afterCaret = ta.value.slice(ta.selectionEnd);
-          if (afterCaret.indexOf('\n') === -1 && idx < tab.blocks.length - 1) {
-            e.preventDefault();
-            focusBlock(tab.blocks[idx + 1].id, 'start');
+          if (afterCaret.indexOf('\n') === -1) {
+            if (idx < list.length - 1) {
+              e.preventDefault();
+              focusBlock(list[idx + 1].id, 'start');
+            } else if (loc.parentTabs) {
+              e.preventDefault();
+              if (loc.parentIndex < tab.blocks.length - 1) {
+                focusBlock(tab.blocks[loc.parentIndex + 1].id, 'start');
+              } else {
+                var nbAfter = { id: uid('b'), type: 'text', text: '', createdAt: Date.now() };
+                tab.blocks.push(nbAfter);
+                saveState();
+                renderEditor({ blockId: nbAfter.id, caret: 0 });
+              }
+            }
           }
           return;
         }
@@ -2339,30 +2661,37 @@
         return true;
       }
 
-      function serializeTabForAi(doc, tab) {
-        var lines = [];
-        lines.push('Document Title: ' + (doc.title || 'Untitled'));
-        if (doc.tabs.length > 1) {
-          lines.push('In-Document Tabs: ' + doc.tabs.map(function (t, i) {
-            return (i + 1) + '. "' + t.title + '"' + (t.id === tab.id ? ' [ACTIVE]' : '');
-          }).join(', '));
-        }
-        lines.push('Active Tab: "' + tab.title + '"');
-        lines.push('');
-        lines.push('=== ACTIVE TAB BLOCKS ===');
-        tab.blocks.forEach(function (b) {
+      function serializeBlockList(blocks, indent) {
+        var pad = indent || '';
+        var out = [];
+        (blocks || []).forEach(function (b) {
           if (b.type === 'text') {
-            lines.push('[' + b.id + '] (text): ' + b.text);
+            out.push(pad + '[' + b.id + '] (text): ' + b.text);
           } else if (b.type === 'math') {
-            lines.push('[' + b.id + '] (math): $$' + b.tex + '$$');
+            out.push(pad + '[' + b.id + '] (math): $$' + b.tex + '$$');
           } else if (b.type === 'code') {
-            lines.push('[' + b.id + '] (code ' + (b.lang || '') + '):\n' + b.code);
+            out.push(pad + '[' + b.id + '] (code ' + (b.lang || '') + '):\n' + b.code);
           } else if (b.type === 'table') {
             var headerRow = '| ' + (b.headers || []).join(' | ') + ' |';
             var bodyRows = (b.rows || []).map(function (r) { return '| ' + r.join(' | ') + ' |'; }).join('\n');
-            lines.push('[' + b.id + '] (table):\n' + headerRow + '\n' + bodyRows);
+            out.push(pad + '[' + b.id + '] (table):\n' + headerRow + '\n' + bodyRows);
+          } else if (b.type === 'tabs') {
+            out.push(pad + '[' + b.id + '] (inline tabs widget):');
+            (b.tabs || []).forEach(function (sub, sIdx) {
+              out.push(pad + '  Tab ' + (sIdx + 1) + ' "' + sub.title + '"' + (sIdx === (b.activeIndex || 0) ? ' [ACTIVE]' : '') + ':');
+              out = out.concat(serializeBlockList(sub.blocks, pad + '    '));
+            });
           }
         });
+        return out;
+      }
+
+      function serializeTabForAi(doc, tab) {
+        var lines = [];
+        lines.push('Document Title: ' + (doc.title || 'Untitled'));
+        lines.push('');
+        lines.push('=== DOCUMENT BLOCKS ===');
+        lines = lines.concat(serializeBlockList(tab.blocks, ''));
         return lines.join('\n');
       }
 
@@ -2389,13 +2718,15 @@
 
         /* Mark trigger block pending and move cursor to a fresh line below so user can keep typing */
         triggerBlock.pendingAi = reqId;
-        var idx = tab.blocks.findIndex(function (b) { return b.id === triggerBlockId; });
+        var trigLoc = findBlockLoc(tab, triggerBlockId);
+        var trigList = trigLoc ? trigLoc.list : tab.blocks;
+        var idx = trigLoc ? trigLoc.index : -1;
         var nextFocusId = null;
-        if (idx !== -1 && idx + 1 < tab.blocks.length && tab.blocks[idx + 1].type === 'text' && !tab.blocks[idx + 1].text && !tab.blocks[idx + 1].pendingAi) {
-          nextFocusId = tab.blocks[idx + 1].id;
+        if (idx !== -1 && idx + 1 < trigList.length && trigList[idx + 1].type === 'text' && !trigList[idx + 1].text && !trigList[idx + 1].pendingAi) {
+          nextFocusId = trigList[idx + 1].id;
         } else {
           var freshBlock = { id: uid('b'), type: 'text', text: '', createdAt: Date.now() + 1 };
-          tab.blocks.splice(idx + 1, 0, freshBlock);
+          trigList.splice(idx + 1, 0, freshBlock);
           nextFocusId = freshBlock.id;
         }
 
@@ -2430,21 +2761,21 @@
           '- {"op": "replace", "blockId": "b-...", "blocks": [BLOCK, ...]}  (replaces a specific block with 1+ blocks)',
           '- {"op": "insert_after", "blockId": "b-...", "blocks": [BLOCK, ...]}  (inserts blocks after a specific block)',
           '- {"op": "delete", "blockId": "b-..."}  (deletes a specific block)',
-          '- {"op": "replace_tab", "blocks": [BLOCK, ...]}  (replaces all blocks in the active tab — use for whole-tab cleanup/reorganization)',
-          '- {"op": "set_tabs", "tabs": [{"title": "Tab Name", "blocks": [BLOCK, ...]}, ...], "activeIndex": 0}  (creates/reorganizes in-document tabs)',
-          '- {"op": "add_tab", "title": "Tab Name", "blocks": [BLOCK, ...], "switchTo": true}  (adds a new in-document tab)',
+          '- {"op": "replace_tab", "blocks": [BLOCK, ...]}  (replaces all blocks in the document — use for whole-doc cleanup/reorganization)',
           '',
           'BLOCK SCHEMAS:',
           '- {"type": "text", "text": "..."}  (supports # / ## / ### headings, 1. numbered lists, - bullets, **bold**, *italic*, `code`, inline $latex$)',
           '- {"type": "math", "tex": "..."}  (display LaTeX WITHOUT $$ delimiters)',
           '- {"type": "table", "headers": ["Col1", "Col2"], "rows": [["r1c1", "r1c2"]]}  (cells can contain inline $latex$)',
+          '- {"type": "tabs", "tabs": [{"title": "Tab 1", "blocks": [BLOCK, ...]}, {"title": "Tab 2", "blocks": [BLOCK, ...]}]}  (inline tab widget right inside the document, like tables! Each tab holds blocks: text, math, table, code)',
           '- {"type": "code", "lang": "python", "code": "..."}',
           '',
           'IMPORTANT RULES FOR EDITS:',
           '- ALWAYS remove or replace the trigger block ([' + triggerBlockId + ']) so the user\'s command line does not remain in the notes.',
           '- Prefer targeted replace/insert_after/delete ops over replace_tab whenever possible so concurrent user typing elsewhere in the document is preserved.',
+          '- When asked to make tabs or put content into tabs (e.g. "make tabs for intuition and math", "put this into tabs"), insert an inline {"type": "tabs", "tabs": [...]} block right in the document using replace or insert_after.',
           '- When asked to insert or render an equation/formula (e.g. "insert softmax equation", "equation for cross entropy", "render as latex"), insert ONLY the {"type": "math", "tex": "..."} block—DO NOT add any introductory text, label, heading, or explanation before or after it unless the user explicitly asks for an explanation.',
-          '- Same for tables or code: insert ONLY the requested block(s) with no filler text like "Here is..." or extra titles unless asked.',
+          '- Same for tables, tabs, or code: insert ONLY the requested block(s) with no filler text like "Here is..." or extra titles unless asked.',
           '- Escape all LaTeX backslashes properly for valid JSON (e.g. "\\\\frac{1}{\\\\sqrt{d_k}}", "\\\\theta", "\\\\text{...}").'
         ].join('\n');
 
@@ -2480,9 +2811,9 @@
         if (!doc) { return; }
         var tab = doc.tabs.find(function (t) { return t.id === tabId; });
         if (!tab) { return; }
-        var blk = tab.blocks.find(function (b) { return b.id === triggerBlockId && b.pendingAi === reqId; });
-        if (blk) {
-          delete blk.pendingAi;
+        var loc = findBlockLoc(tab, triggerBlockId);
+        if (loc && loc.block && loc.block.pendingAi === reqId) {
+          delete loc.block.pendingAi;
           saveState();
           if (doc.id === state.activeDocId && tab.id === doc.activeTabId) {
             rerenderPreservingFocus();
@@ -2508,6 +2839,41 @@
             }) : [new Array(headers.length).fill('')];
             return { id: uid('b'), type: 'table', headers: headers, rows: rows, createdAt: now };
           }
+          if (b.type === 'tabs') {
+            var rawTabs = Array.isArray(b.tabs) ? b.tabs : [];
+            var normTabs = rawTabs.map(function (tSpec, idx) {
+              var subBlocks = [];
+              if (Array.isArray(tSpec.blocks)) {
+                subBlocks = normalizeBlocks(tSpec.blocks);
+              } else if (typeof tSpec.content === 'string' || typeof tSpec.text === 'string') {
+                var rawLines = String(tSpec.content || tSpec.text || '').split('\n');
+                subBlocks = rawLines.map(function (ln) {
+                  return { id: uid('b'), type: 'text', text: ln, createdAt: now };
+                });
+              }
+              if (subBlocks.length === 0) {
+                subBlocks = [{ id: uid('b'), type: 'text', text: '', createdAt: now }];
+              }
+              return {
+                id: uid('it'),
+                title: String(tSpec.title || ('Tab ' + (idx + 1))),
+                blocks: subBlocks
+              };
+            });
+            if (normTabs.length === 0) {
+              normTabs = [
+                { id: uid('it'), title: 'Tab 1', blocks: [{ id: uid('b'), type: 'text', text: '', createdAt: now }] },
+                { id: uid('it'), title: 'Tab 2', blocks: [{ id: uid('b'), type: 'text', text: '', createdAt: now }] }
+              ];
+            }
+            return {
+              id: uid('b'),
+              type: 'tabs',
+              activeIndex: Math.max(0, Math.min(normTabs.length - 1, Number(b.activeIndex) || 0)),
+              tabs: normTabs,
+              createdAt: now
+            };
+          }
           if (b.type === 'code') {
             return { id: uid('b'), type: 'code', lang: String(b.lang || ''), code: String(b.code || b.text || ''), createdAt: now };
           }
@@ -2523,11 +2889,11 @@
         if (parsed.action === 'answer') {
           /* Remove the trigger prompt block cleanly */
           if (tab) {
-            var tIdx = tab.blocks.findIndex(function (b) { return b.id === triggerBlockId && b.pendingAi === reqId; });
-            if (tIdx !== -1) {
-              tab.blocks.splice(tIdx, 1);
-              if (tab.blocks.length === 0) {
-                tab.blocks.push({ id: uid('b'), type: 'text', text: '', createdAt: Date.now() });
+            var ansLoc = findBlockLoc(tab, triggerBlockId);
+            if (ansLoc && ansLoc.block.pendingAi === reqId) {
+              ansLoc.list.splice(ansLoc.index, 1);
+              if (ansLoc.list.length === 0) {
+                ansLoc.list.push({ id: uid('b'), type: 'text', text: '', createdAt: Date.now() });
               }
             }
             saveState();
@@ -2544,7 +2910,14 @@
           /* Save undo snapshot (with pendingAi stripped so undoing restores the clean pre-edit prompt line) */
           var preSnap = clone({ title: doc.title, activeTabId: doc.activeTabId, tabs: doc.tabs });
           preSnap.tabs.forEach(function (t) {
-            t.blocks.forEach(function (b) { delete b.pendingAi; });
+            t.blocks.forEach(function (b) {
+              delete b.pendingAi;
+              if (b.type === 'tabs' && Array.isArray(b.tabs)) {
+                b.tabs.forEach(function (st) {
+                  (st.blocks || []).forEach(function (sb) { delete sb.pendingAi; });
+                });
+              }
+            });
           });
           if (!undoStacks[doc.id]) { undoStacks[doc.id] = []; }
           undoStacks[doc.id].push({
@@ -2555,7 +2928,7 @@
           if (undoStacks[doc.id].length > MAX_UNDO) { undoStacks[doc.id].shift(); }
           redoStacks[doc.id] = [];
 
-          /* Collect any blocks the user created AFTER reqStartTime so replace_tab / set_tabs never wipes concurrent typing */
+          /* Collect any blocks the user created AFTER reqStartTime so replace_tab never wipes concurrent typing */
           var concurrentBlocks = [];
           if (tab) {
             concurrentBlocks = tab.blocks.filter(function (b) {
@@ -2568,66 +2941,61 @@
           parsed.ops.forEach(function (op) {
             if (!op || !op.op) { return; }
             if (op.op === 'replace' && tab && op.blockId) {
-              var i = tab.blocks.findIndex(function (b) { return b.id === op.blockId; });
-              if (i !== -1) {
+              var loc1 = findBlockLoc(tab, op.blockId);
+              if (loc1) {
                 var newBlks = normalizeBlocks(op.blocks);
-                tab.blocks.splice.apply(tab.blocks, [i, 1].concat(newBlks));
+                loc1.list.splice.apply(loc1.list, [loc1.index, 1].concat(newBlks));
                 if (op.blockId === triggerBlockId) { triggerHandled = true; }
               }
             } else if (op.op === 'insert_after' && tab && op.blockId) {
-              var i2 = tab.blocks.findIndex(function (b) { return b.id === op.blockId; });
-              if (i2 !== -1) {
+              var loc2 = findBlockLoc(tab, op.blockId);
+              if (loc2) {
                 var newBlks2 = normalizeBlocks(op.blocks);
-                tab.blocks.splice.apply(tab.blocks, [i2 + 1, 0].concat(newBlks2));
+                loc2.list.splice.apply(loc2.list, [loc2.index + 1, 0].concat(newBlks2));
               }
             } else if (op.op === 'delete' && tab && op.blockId) {
-              var i3 = tab.blocks.findIndex(function (b) { return b.id === op.blockId; });
-              if (i3 !== -1) {
-                tab.blocks.splice(i3, 1);
+              var loc3 = findBlockLoc(tab, op.blockId);
+              if (loc3) {
+                loc3.list.splice(loc3.index, 1);
+                if (loc3.list.length === 0) {
+                  loc3.list.push({ id: uid('b'), type: 'text', text: '', createdAt: Date.now() });
+                }
                 if (op.blockId === triggerBlockId) { triggerHandled = true; }
               }
             } else if (op.op === 'replace_tab' && tab) {
               var replaced = normalizeBlocks(op.blocks);
               tab.blocks = replaced.concat(concurrentBlocks);
               triggerHandled = true;
-            } else if (op.op === 'set_tabs' && Array.isArray(op.tabs) && op.tabs.length > 0) {
-              var builtTabs = op.tabs.map(function (tSpec, idx) {
-                var blks = normalizeBlocks(tSpec.blocks);
-                if (blks.length === 0) {
-                  blks = [{ id: uid('b'), type: 'text', text: '', createdAt: Date.now() }];
-                }
-                return {
-                  id: uid('tab'),
-                  title: String(tSpec.title || ('Tab ' + (idx + 1))),
-                  blocks: blks
-                };
-              });
-              var actIdx = Math.max(0, Math.min(builtTabs.length - 1, Number(op.activeIndex) || 0));
-              if (concurrentBlocks.length > 0) {
-                builtTabs[actIdx].blocks = builtTabs[actIdx].blocks.concat(concurrentBlocks);
+            } else if (op.op === 'set_tabs' && tab && Array.isArray(op.tabs) && op.tabs.length > 0) {
+              /* Convert legacy set_tabs op into an inline tabs widget in place */
+              var inlineTabsBlk = normalizeBlocks([{ type: 'tabs', tabs: op.tabs, activeIndex: op.activeIndex || 0 }])[0];
+              var tLoc = findBlockLoc(tab, triggerBlockId);
+              if (tLoc) {
+                tLoc.list.splice(tLoc.index, 1, inlineTabsBlk);
+                triggerHandled = true;
+              } else {
+                tab.blocks.push(inlineTabsBlk);
               }
-              doc.tabs = builtTabs;
-              doc.activeTabId = builtTabs[actIdx].id;
-              tab = builtTabs[actIdx];
-              triggerHandled = true;
-            } else if (op.op === 'add_tab') {
-              var newTabBlks = normalizeBlocks(op.blocks);
-              if (newTabBlks.length === 0) {
-                newTabBlks = [{ id: uid('b'), type: 'text', text: '', createdAt: Date.now() }];
-              }
-              var nt = { id: uid('tab'), title: String(op.title || ('Tab ' + (doc.tabs.length + 1))), blocks: newTabBlks };
-              doc.tabs.push(nt);
-              if (op.switchTo !== false) {
-                doc.activeTabId = nt.id;
+            } else if (op.op === 'add_tab' && tab) {
+              var inlineTabsBlk2 = normalizeBlocks([{ type: 'tabs', tabs: [{ title: op.title || 'Tab 1', blocks: op.blocks || [] }] }])[0];
+              var tLoc2 = findBlockLoc(tab, triggerBlockId);
+              if (tLoc2) {
+                tLoc2.list.splice(tLoc2.index, 1, inlineTabsBlk2);
+                triggerHandled = true;
+              } else {
+                tab.blocks.push(inlineTabsBlk2);
               }
             }
           });
 
           /* Ensure trigger block is always removed after an edit */
           if (!triggerHandled && tab) {
-            var remIdx = tab.blocks.findIndex(function (b) { return b.id === triggerBlockId && b.pendingAi === reqId; });
-            if (remIdx !== -1) {
-              tab.blocks.splice(remIdx, 1);
+            var remLoc = findBlockLoc(tab, triggerBlockId);
+            if (remLoc && remLoc.block.pendingAi === reqId) {
+              remLoc.list.splice(remLoc.index, 1);
+              if (remLoc.list.length === 0) {
+                remLoc.list.push({ id: uid('b'), type: 'text', text: '', createdAt: Date.now() });
+              }
             }
           }
 
@@ -2678,7 +3046,8 @@
 
         var doc = getActiveDoc();
         var tab = getActiveTab(doc);
-        if (savedBlockId && tab.blocks.some(function (b) { return b.id === savedBlockId && b.type === 'text' && !b.pendingAi; })) {
+        var savedLoc = savedBlockId ? findBlockLoc(tab, savedBlockId) : null;
+        if (savedLoc && savedLoc.block.type === 'text' && !savedLoc.block.pendingAi) {
           focusBlock(savedBlockId, savedStart !== null ? savedStart : 'end');
           var ta = document.querySelector('[data-block-id="' + savedBlockId + '"] .block-input');
           if (ta && savedStart !== null && savedEnd !== null) {
@@ -3113,6 +3482,37 @@
         renderAll();
       }
 
+      function insertInlineTabsBlock() {
+        var doc = getActiveDoc();
+        var tab = getActiveTab(doc);
+        pushUndo(doc, 'Insert inline tabs', false);
+        var now = Date.now();
+        var firstChild = { id: uid('b'), type: 'text', text: '', createdAt: now };
+        var tabsBlk = {
+          id: uid('b'),
+          type: 'tabs',
+          activeIndex: 0,
+          tabs: [
+            { id: uid('it'), title: 'Tab 1', blocks: [firstChild] },
+            { id: uid('it'), title: 'Tab 2', blocks: [{ id: uid('b'), type: 'text', text: '', createdAt: now }] }
+          ],
+          createdAt: now
+        };
+        var insertAt = tab.blocks.length;
+        if (focusedBlockId) {
+          var loc = findBlockLoc(tab, focusedBlockId);
+          if (loc) {
+            insertAt = loc.parentTabs ? (loc.parentIndex + 1) : (loc.index + 1);
+          }
+        }
+        tab.blocks.splice(insertAt, 0, tabsBlk);
+        if (insertAt === tab.blocks.length - 1) {
+          tab.blocks.push({ id: uid('b'), type: 'text', text: '', createdAt: now + 1 });
+        }
+        saveState();
+        renderEditor({ blockId: firstChild.id, caret: 0 });
+      }
+
       function addSubtab(title) {
         var doc = getActiveDoc();
         pushUndo(doc, 'Add tab', false);
@@ -3320,10 +3720,10 @@
             return;
           }
 
-          /* Alt+T: new in-document tab */
+          /* Alt+T: insert an inline tab widget right after current block */
           if (e.altKey && !mod && e.key.toLowerCase() === 't') {
             e.preventDefault();
-            addSubtab();
+            insertInlineTabsBlock();
             return;
           }
 
