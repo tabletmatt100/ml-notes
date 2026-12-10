@@ -2441,7 +2441,8 @@
           'IMPORTANT RULES FOR EDITS:',
           '- ALWAYS remove or replace the trigger block ([' + triggerBlockId + ']) so the user\'s command line does not remain in the notes.',
           '- Prefer targeted replace/insert_after/delete ops over replace_tab whenever possible so concurrent user typing elsewhere in the document is preserved.',
-          '- For math rendering requests (e.g. "render as latex"), convert the target equation into a {"type": "math", "tex": "..."} block (or inline $...$ if part of a sentence).'
+          '- For math rendering requests (e.g. "render as latex"), convert the target equation into a {"type": "math", "tex": "..."} block (or inline $...$ if part of a sentence).',
+          '- Escape all LaTeX backslashes properly for valid JSON (e.g. "\\\\frac{1}{\\\\sqrt{d_k}}", "\\\\theta", "\\\\text{...}").'
         ].join('\n');
 
         var userMsg = fullContext + '\n\n=== TRIGGER ===\nTrigger Block ID: ' + triggerBlockId + '\nUser Prompt: ' + promptText;
@@ -2686,15 +2687,110 @@
       }
 
       /* ---------- Gemini API Call ---------- */
+      function repairJsonString(str) {
+        /* Walk JSON string literals and escape stray backslashes (like \sqrt, \sigma) and literal newlines */
+        var out = '';
+        var inStr = false;
+        for (var i = 0; i < str.length; i++) {
+          var ch = str[i];
+          if (!inStr) {
+            if (ch === '"') { inStr = true; }
+            out += ch;
+          } else {
+            if (ch === '"') {
+              inStr = false;
+              out += ch;
+            } else if (ch === '\\') {
+              var next = str[i + 1];
+              if (next === undefined) {
+                out += '\\\\';
+              } else if (next === '"' || next === '\\' || next === '/' || next === 'b' || next === 'f' || next === 'n' || next === 'r' || next === 't') {
+                /* If it looks like a LaTeX command (\frac, \theta, \beta, \right, \nabla, \text, \tau, \nu, \neq), double-escape it */
+                var rest = str.slice(i + 1, i + 8);
+                if (/^(?:frac|theta|text|tau|times|tilde|to\b|beta|bar|binom|big|right|rho|nabla|nu\b|neq|norm|not\b)/.test(rest)) {
+                  out += '\\\\';
+                } else {
+                  out += '\\' + next;
+                  i++;
+                }
+              } else if (next === 'u' && /^[0-9a-fA-F]{4}/.test(str.slice(i + 2, i + 6))) {
+                out += '\\u';
+                i++;
+              } else {
+                /* Invalid JSON escape (e.g. \sqrt, \sigma, \left, \alpha, \_, \{) -> escape the backslash */
+                out += '\\\\';
+              }
+            } else if (ch === '\n') {
+              out += '\\n';
+            } else if (ch === '\r') {
+              out += '\\r';
+            } else if (ch === '\t') {
+              out += '\\t';
+            } else {
+              out += ch;
+            }
+          }
+        }
+        return out;
+      }
+
+      function normalizeParsedAiResponse(obj) {
+        if (Array.isArray(obj) && obj.length > 0 && typeof obj[0] === 'object') {
+          obj = obj[0];
+        }
+        if (!obj || typeof obj !== 'object') { return null; }
+        if (!obj.action) {
+          if (Array.isArray(obj.ops)) { obj.action = 'edit'; }
+          else if (typeof obj.answer === 'string') { obj.action = 'answer'; }
+          else if (typeof obj.response === 'string') { obj = { action: 'answer', answer: obj.response }; }
+        }
+        if (obj.action === 'answer' && typeof obj.answer === 'string') {
+          /* Guard against double-wrapped JSON inside answer */
+          var trimmedAns = obj.answer.trim();
+          if (trimmedAns.indexOf('{') === 0 && trimmedAns.indexOf('"answer"') !== -1) {
+            try {
+              var inner = JSON.parse(repairJsonString(trimmedAns));
+              if (inner && typeof inner.answer === 'string') {
+                obj.answer = inner.answer;
+              }
+            } catch (e) {}
+          }
+        }
+        return obj.action ? obj : null;
+      }
+
       function parseJsonFromGemini(raw) {
         var cleaned = String(raw || '').trim()
           .replace(/^```(?:json)?\s*/i, '')
           .replace(/\s*```$/, '')
           .trim();
-        try { return JSON.parse(cleaned); } catch (e) {}
+
+        var candidates = [cleaned];
         var m = cleaned.match(/\{[\s\S]*\}/);
-        if (m) {
-          try { return JSON.parse(m[0]); } catch (e2) {}
+        if (m && m[0] !== cleaned) { candidates.push(m[0]); }
+
+        for (var i = 0; i < candidates.length; i++) {
+          var c = candidates[i];
+          /* First try repaired JSON so LaTeX commands like \frac / \theta aren't mangled into control chars */
+          try {
+            var res1 = normalizeParsedAiResponse(JSON.parse(repairJsonString(c)));
+            if (res1) { return res1; }
+          } catch (e1) {}
+          try {
+            var res2 = normalizeParsedAiResponse(JSON.parse(c));
+            if (res2) { return res2; }
+          } catch (e2) {}
+        }
+
+        /* Last-resort extraction if JSON was truncated/malformed on an answer response */
+        var ansMatch = cleaned.match(/"answer"\s*:\s*"([\s\S]*?)(?:"\s*\}|"\s*,\s*"|$)/);
+        if (ansMatch && ansMatch[1]) {
+          var extracted = ansMatch[1]
+            .replace(/\\n/g, '\n')
+            .replace(/\\t/g, '\t')
+            .replace(/\\"/g, '"')
+            .replace(/\\\\/g, '\\');
+          return { action: 'answer', answer: extracted };
         }
         return null;
       }
