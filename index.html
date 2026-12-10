@@ -1,0 +1,3279 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0">
+  <title>ML Notes</title>
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="katex/katex.min.css">
+  <script defer src="katex/katex.min.js"></script>
+  <style>
+    :root {
+      --bg: #ffffff;
+      --surface: #f4f4f4;
+      --surface-2: #eaeaea;
+      --border-light: #e0e0e0;
+      --border-mid: #cccccc;
+      --border: #111111;
+      --text: #111111;
+      --muted: #555555;
+      --subtle: #777777;
+      --active-bg: #111111;
+      --active-text: #ffffff;
+      --highlight-bg: #eaeaea;
+      --font-main: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Georgia, serif;
+      --font-ui: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      --editor-font-size: 18px;
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--font-ui);
+      height: 100%;
+      overflow: hidden;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    /* ---------- App Shell ---------- */
+    .app-shell {
+      display: flex;
+      flex-direction: column;
+      height: 100vh;
+      height: 100dvh;
+      width: 100%;
+      position: relative;
+    }
+
+    /* ---------- Minimal Top Header (No Formatting Toolbar) ---------- */
+    .topbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 8px 16px;
+      border-bottom: 1px solid var(--border-light);
+      background: var(--bg);
+      flex-shrink: 0;
+      min-height: 46px;
+    }
+
+    .topbar-left {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      min-width: 0;
+      flex: 1;
+    }
+
+    .topbar-right {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-shrink: 0;
+    }
+
+    .icon-btn {
+      width: 32px;
+      height: 32px;
+      min-width: 32px;
+      min-height: 32px;
+      padding: 0;
+      border: 1px solid transparent;
+      border-radius: 6px;
+      background: transparent;
+      color: var(--muted);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      flex-shrink: 0;
+    }
+
+    .icon-btn:hover,
+    .icon-btn:focus-visible {
+      background: var(--surface);
+      color: var(--text);
+      outline: none;
+    }
+
+    .icon-btn:active {
+      background: var(--surface-2);
+      color: var(--text);
+    }
+
+    .icon-btn:disabled {
+      opacity: 0.3;
+      cursor: default;
+      background: transparent;
+    }
+
+    .icon-btn svg {
+      width: 18px;
+      height: 18px;
+      display: block;
+    }
+
+    #doc-title-input {
+      border: none;
+      background: transparent;
+      color: var(--text);
+      font-family: var(--font-ui);
+      font-size: 16px;
+      font-weight: 600;
+      padding: 4px 6px;
+      border-radius: 4px;
+      min-width: 80px;
+      flex: 1;
+      max-width: 420px;
+      outline: none;
+    }
+
+    #doc-title-input:focus {
+      background: var(--surface);
+    }
+
+    .ai-status {
+      font-size: 12px;
+      color: var(--muted);
+      background: var(--surface);
+      padding: 4px 10px;
+      border-radius: 999px;
+      display: none;
+      align-items: center;
+      gap: 6px;
+      max-width: 280px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .ai-status.visible {
+      display: inline-flex;
+    }
+
+    .ai-status-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: var(--text);
+      flex-shrink: 0;
+    }
+
+    .font-control-group {
+      display: inline-flex;
+      align-items: center;
+      background: var(--surface);
+      border-radius: 6px;
+      padding: 2px;
+      gap: 2px;
+    }
+
+    .font-btn {
+      width: 28px;
+      height: 28px;
+      border: none;
+      border-radius: 4px;
+      background: transparent;
+      color: var(--text);
+      font-family: var(--font-ui);
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      padding: 0;
+    }
+
+    .font-btn:hover {
+      background: var(--surface-2);
+    }
+
+    .font-btn:active {
+      background: var(--active-bg);
+      color: var(--active-text);
+    }
+
+    .font-size-label {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--muted);
+      min-width: 24px;
+      text-align: center;
+      user-select: none;
+    }
+
+    /* ---------- In-Document Sub-Tabs ---------- */
+    .subtab-bar {
+      display: none;
+      align-items: center;
+      gap: 4px;
+      padding: 6px 24px 0 24px;
+      border-bottom: 1px solid var(--border-light);
+      background: var(--bg);
+      overflow-x: auto;
+      flex-shrink: 0;
+    }
+
+    .subtab-bar.visible {
+      display: flex;
+    }
+
+    .subtab-item {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 6px 12px;
+      border: none;
+      border-bottom: 2px solid transparent;
+      background: transparent;
+      color: var(--muted);
+      font-family: var(--font-ui);
+      font-size: 13px;
+      font-weight: 500;
+      cursor: pointer;
+      white-space: nowrap;
+      border-radius: 4px 4px 0 0;
+    }
+
+    .subtab-item:hover {
+      background: var(--surface);
+      color: var(--text);
+    }
+
+    .subtab-item.active {
+      color: var(--text);
+      font-weight: 600;
+      border-bottom-color: var(--text);
+      background: var(--surface);
+    }
+
+    .subtab-close {
+      border: none;
+      background: transparent;
+      color: var(--subtle);
+      font-size: 14px;
+      line-height: 1;
+      padding: 0 2px;
+      cursor: pointer;
+      border-radius: 3px;
+    }
+
+    .subtab-close:hover {
+      background: var(--surface-2);
+      color: var(--text);
+    }
+
+    .subtab-add {
+      width: 26px;
+      height: 26px;
+      border: none;
+      background: transparent;
+      color: var(--muted);
+      border-radius: 4px;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      margin-bottom: 2px;
+    }
+
+    .subtab-add:hover {
+      background: var(--surface);
+      color: var(--text);
+    }
+
+    /* ---------- Sidebar Drawer (Hidden by Default) ---------- */
+    .sidebar-backdrop {
+      display: none;
+      position: fixed;
+      inset: 0;
+      background: rgba(0, 0, 0, 0.14);
+      z-index: 1200;
+    }
+
+    .sidebar-backdrop.open {
+      display: block;
+    }
+
+    .sidebar {
+      position: fixed;
+      top: 0;
+      left: 0;
+      bottom: 0;
+      width: 270px;
+      max-width: 82vw;
+      background: var(--surface);
+      border-right: 1px solid var(--border-mid);
+      z-index: 1300;
+      display: flex;
+      flex-direction: column;
+      transform: translateX(-105%);
+      transition: transform 0.14s ease-out;
+    }
+
+    .sidebar.open {
+      transform: translateX(0);
+    }
+
+    .sidebar-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 12px 12px 10px 14px;
+      border-bottom: 1px solid var(--border-light);
+    }
+
+    .sidebar-title {
+      font-size: 12px;
+      font-weight: 700;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      color: var(--muted);
+    }
+
+    .sidebar-actions {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+    }
+
+    .doc-list {
+      flex: 1;
+      overflow-y: auto;
+      padding: 8px;
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+    }
+
+    .doc-item {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      padding: 8px 10px;
+      border-radius: 6px;
+      cursor: pointer;
+      color: var(--muted);
+      font-size: 14px;
+      border-left: 3px solid transparent;
+    }
+
+    .doc-item:hover {
+      background: var(--surface-2);
+      color: var(--text);
+    }
+
+    .doc-item.active {
+      background: var(--bg);
+      color: var(--text);
+      font-weight: 600;
+      border-left-color: var(--text);
+    }
+
+    .doc-item-title {
+      flex: 1;
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .doc-item-btns {
+      display: inline-flex;
+      align-items: center;
+      gap: 2px;
+      flex-shrink: 0;
+    }
+
+    .doc-item-btn {
+      width: 24px;
+      height: 24px;
+      border: none;
+      background: transparent;
+      color: var(--subtle);
+      border-radius: 4px;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      padding: 0;
+    }
+
+    .doc-item-btn:hover {
+      background: var(--surface-2);
+      color: var(--text);
+    }
+
+    .doc-item-btn svg {
+      width: 14px;
+      height: 14px;
+    }
+
+    .sidebar-footer {
+      padding: 10px 14px;
+      border-top: 1px solid var(--border-light);
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      font-size: 12px;
+      color: var(--muted);
+    }
+
+    .sidebar-shortcuts {
+      display: grid;
+      grid-template-columns: auto 1fr;
+      gap: 4px 10px;
+      font-size: 11.5px;
+      color: var(--muted);
+    }
+
+    .kbd {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      background: var(--bg);
+      border: 1px solid var(--border-mid);
+      border-radius: 3px;
+      padding: 0 4px;
+      color: var(--text);
+      justify-self: start;
+    }
+
+    .sidebar-key-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      border: 1px solid var(--border-mid);
+      background: var(--bg);
+      color: var(--text);
+      border-radius: 6px;
+      padding: 6px 10px;
+      font-size: 12px;
+      cursor: pointer;
+      width: 100%;
+      justify-content: center;
+    }
+
+    .sidebar-key-btn:hover {
+      background: var(--surface-2);
+    }
+
+    /* ---------- Main Editor Canvas ---------- */
+    .editor-scroll {
+      flex: 1;
+      overflow-y: auto;
+      padding: 26px 24px 160px 24px;
+      cursor: text;
+    }
+
+    .editor-container {
+      max-width: 780px;
+      margin: 0 auto;
+      font-family: var(--font-main);
+      font-size: var(--editor-font-size);
+      line-height: 1.6;
+      color: var(--text);
+    }
+
+    /* ---------- Blocks ---------- */
+    .block {
+      position: relative;
+      margin: 2px 0;
+      border-radius: 4px;
+    }
+
+    .block-text {
+      min-height: 1.6em;
+    }
+
+    .block-text.is-pending {
+      background: var(--surface);
+      padding: 4px 10px;
+      border-radius: 6px;
+      color: var(--muted);
+      font-style: italic;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+
+    .pending-badge {
+      font-family: var(--font-ui);
+      font-style: normal;
+      font-size: 11px;
+      color: var(--muted);
+      background: var(--surface-2);
+      padding: 2px 8px;
+      border-radius: 999px;
+      flex-shrink: 0;
+    }
+
+    .block-view {
+      padding: 2px 2px;
+      min-height: 1.6em;
+      word-wrap: break-word;
+      white-space: pre-wrap;
+    }
+
+    .block-view.is-empty::before {
+      content: attr(data-placeholder);
+      color: #a0a0a0;
+      pointer-events: none;
+    }
+
+    .block-input {
+      width: 100%;
+      border: none;
+      outline: none;
+      resize: none;
+      overflow: hidden;
+      background: transparent;
+      color: var(--text);
+      font-family: inherit;
+      font-size: inherit;
+      line-height: inherit;
+      padding: 2px 2px;
+      margin: 0;
+      display: block;
+    }
+
+    /* Heading styles */
+    .block-h1 .block-view,
+    .block-h1 .block-input {
+      font-family: var(--font-ui);
+      font-size: 1.55em;
+      font-weight: 700;
+      line-height: 1.3;
+      margin-top: 0.65em;
+      margin-bottom: 0.2em;
+    }
+
+    .block-h2 .block-view,
+    .block-h2 .block-input {
+      font-family: var(--font-ui);
+      font-size: 1.28em;
+      font-weight: 700;
+      line-height: 1.35;
+      margin-top: 0.55em;
+      margin-bottom: 0.15em;
+    }
+
+    .block-h3 .block-view,
+    .block-h3 .block-input {
+      font-family: var(--font-ui);
+      font-size: 1.08em;
+      font-weight: 700;
+      line-height: 1.4;
+      margin-top: 0.4em;
+    }
+
+    /* Lists */
+    .block-ol .block-view,
+    .block-ul .block-view {
+      display: flex;
+      align-items: baseline;
+      gap: 0.55em;
+      padding-left: 0.5em;
+      white-space: normal;
+    }
+
+    .list-marker {
+      font-family: var(--font-ui);
+      color: var(--muted);
+      font-weight: 600;
+      min-width: 1.4em;
+      text-align: right;
+      flex-shrink: 0;
+      user-select: none;
+    }
+
+    .list-content {
+      flex: 1;
+      min-width: 0;
+      white-space: pre-wrap;
+    }
+
+    /* Blockquote */
+    .block-quote .block-view {
+      border-left: 3px solid var(--border-mid);
+      padding: 4px 12px;
+      margin: 6px 0;
+      color: var(--muted);
+      background: var(--surface);
+      border-radius: 0 4px 4px 0;
+    }
+
+    /* Horizontal rule */
+    .block-hr .block-view {
+      padding: 10px 0;
+      min-height: auto;
+    }
+
+    .block-hr hr {
+      border: none;
+      border-top: 1px solid var(--border-mid);
+      margin: 0;
+    }
+
+    /* Inline code */
+    .block-view code,
+    .table-cell-view code {
+      font-family: var(--font-mono);
+      font-size: 0.86em;
+      background: var(--surface);
+      padding: 1px 5px;
+      border-radius: 4px;
+    }
+
+    /* Display Math Block (non-editable LaTeX) */
+    .block-math {
+      margin: 12px 0;
+      padding: 12px 16px;
+      background: var(--surface);
+      border-radius: 6px;
+      overflow-x: auto;
+      text-align: center;
+      outline: none;
+      cursor: default;
+    }
+
+    .block-math:focus {
+      background: var(--surface-2);
+      box-shadow: inset 0 0 0 1.5px var(--muted);
+    }
+
+    .block-math .katex-display {
+      margin: 0;
+    }
+
+    /* Code Block */
+    .block-code {
+      margin: 10px 0;
+      background: var(--surface);
+      border-radius: 6px;
+      padding: 10px 14px;
+    }
+
+    .block-code-lang {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--subtle);
+      text-transform: uppercase;
+      margin-bottom: 4px;
+      user-select: none;
+    }
+
+    .block-code textarea {
+      width: 100%;
+      border: none;
+      outline: none;
+      resize: none;
+      overflow: hidden;
+      background: transparent;
+      color: var(--text);
+      font-family: var(--font-mono);
+      font-size: 0.84em;
+      line-height: 1.5;
+      padding: 0;
+      margin: 0;
+      display: block;
+    }
+
+    /* Editable Table Block */
+    .block-table {
+      margin: 14px 0;
+      overflow-x: auto;
+    }
+
+    .note-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-family: var(--font-ui);
+      font-size: 0.88em;
+      line-height: 1.45;
+      background: var(--bg);
+    }
+
+    .note-table th,
+    .note-table td {
+      border: 1px solid var(--border-mid);
+      padding: 8px 10px;
+      text-align: left;
+      vertical-align: top;
+      min-width: 72px;
+      outline: none;
+    }
+
+    .note-table th {
+      background: var(--surface);
+      font-weight: 600;
+      color: var(--text);
+    }
+
+    .note-table td:focus,
+    .note-table th:focus {
+      background: #fafafa;
+      box-shadow: inset 0 0 0 1.5px var(--text);
+    }
+
+    .table-controls {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      margin-top: 4px;
+      opacity: 0.65;
+    }
+
+    .block-table:focus-within .table-controls,
+    .block-table:hover .table-controls {
+      opacity: 1;
+    }
+
+    .table-ctrl-btn {
+      border: none;
+      background: var(--surface);
+      color: var(--muted);
+      font-family: var(--font-ui);
+      font-size: 11px;
+      padding: 3px 8px;
+      border-radius: 4px;
+      cursor: pointer;
+    }
+
+    .table-ctrl-btn:hover {
+      background: var(--surface-2);
+      color: var(--text);
+    }
+
+    /* ---------- Ask Gemini Popup (Matches matt-learning/common.css) ---------- */
+    #gemini-ask-overlay {
+      display: none;
+      position: fixed;
+      right: 14px;
+      bottom: 14px;
+      width: min(92vw, 400px);
+      max-height: 85vh;
+      max-height: 85dvh;
+      background: var(--bg);
+      border: 2px solid var(--border);
+      border-radius: 4px;
+      padding: 0.5rem;
+      z-index: 2500;
+      flex-direction: column;
+      font-family: var(--font-ui);
+    }
+
+    #gemini-ask-overlay.open {
+      display: flex;
+    }
+
+    #gemini-ask-overlay.is-minimized {
+      max-height: 40vh;
+      max-height: 40dvh;
+    }
+
+    .gemini-ask-nav {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 0 0 0.35rem 0;
+      margin-bottom: 0.35rem;
+      border-bottom: 1.5px solid var(--border);
+      flex-shrink: 0;
+    }
+
+    .gemini-ask-paginator,
+    .gemini-window-actions {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      flex-shrink: 0;
+    }
+
+    .gemini-ask-nav button,
+    .gemini-close-btn,
+    .gemini-size-btn {
+      width: 30px;
+      height: 28px;
+      min-width: 30px;
+      min-height: 28px;
+      padding: 0;
+      background: var(--bg);
+      color: var(--text);
+      border: 1.5px solid var(--border);
+      border-radius: 4px;
+      font-size: 1.2rem;
+      font-weight: bold;
+      line-height: 1;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      flex-shrink: 0;
+    }
+
+    .gemini-size-btn svg {
+      width: 15px;
+      height: 15px;
+      margin: 0;
+      display: block;
+    }
+
+    .gemini-ask-nav button:active,
+    .gemini-close-btn:active,
+    .gemini-size-btn:active {
+      background: var(--active-bg);
+      color: var(--active-text);
+    }
+
+    .gemini-ask-nav button:disabled {
+      border-style: dashed;
+      opacity: 0.35;
+      cursor: default;
+    }
+
+    .gemini-page-count {
+      font-family: var(--font-mono);
+      font-size: 0.78rem;
+      font-weight: bold;
+    }
+
+    .gemini-ask-messages {
+      display: none;
+      overflow-y: auto;
+      flex: 1 1 auto;
+      min-height: 0;
+      padding: 0.1rem 0.15rem 0.45rem 0.15rem;
+      margin-bottom: 0.25rem;
+      flex-direction: column;
+      gap: 0.5rem;
+    }
+
+    .gemini-ask-messages.has-turns {
+      display: flex;
+    }
+
+    .gemini-msg {
+      border: none;
+      padding: 0;
+      font-size: 0.9rem;
+      line-height: 1.48;
+      word-wrap: break-word;
+    }
+
+    .gemini-msg p {
+      margin: 0 0 0.4rem 0;
+    }
+
+    .gemini-msg p:last-child {
+      margin-bottom: 0;
+    }
+
+    .gemini-msg ul,
+    .gemini-msg ol {
+      margin: 0.25rem 0;
+      padding-left: 1.25rem;
+    }
+
+    .gemini-msg li {
+      margin-bottom: 0.2rem;
+    }
+
+    .gemini-msg pre {
+      background: var(--surface);
+      padding: 8px 10px;
+      border-radius: 4px;
+      overflow-x: auto;
+      font-family: var(--font-mono);
+      font-size: 0.84em;
+      margin: 0.35rem 0;
+    }
+
+    .gemini-msg code {
+      font-family: var(--font-mono);
+      font-size: 0.88em;
+      background: var(--surface);
+      padding: 1px 4px;
+      border-radius: 3px;
+    }
+
+    .gemini-msg pre code {
+      background: transparent;
+      padding: 0;
+    }
+
+    .gemini-msg-user {
+      font-weight: 600;
+    }
+
+    .gemini-msg-user.has-inline-close {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .gemini-msg-user.has-inline-close .gemini-msg-body {
+      flex: 1;
+      min-width: 0;
+      align-self: center;
+    }
+
+    .gemini-inline-close {
+      margin-left: auto;
+    }
+
+    .gemini-msg-model {
+      background: transparent;
+    }
+
+    .gemini-ask-form {
+      display: flex;
+      gap: 6px;
+      margin: 0;
+      align-items: center;
+      flex-shrink: 0;
+    }
+
+    #gemini-ask-input {
+      flex: 1;
+      height: 40px;
+      min-height: 40px;
+      padding: 6px 10px;
+      border: 1.5px solid var(--border);
+      border-radius: 4px;
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--font-ui);
+      font-size: 15px;
+      line-height: 1.25;
+      outline: none;
+    }
+
+    #gemini-ask-send {
+      width: 40px;
+      height: 40px;
+      min-width: 40px;
+      min-height: 40px;
+      padding: 0;
+      background: var(--active-bg);
+      color: var(--active-text);
+      border: 1.5px solid var(--border);
+      border-radius: 4px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      flex-shrink: 0;
+    }
+
+    #gemini-ask-send svg {
+      width: 18px;
+      height: 18px;
+      margin: 0;
+      display: block;
+    }
+
+    #gemini-ask-send:disabled {
+      background: var(--highlight-bg);
+      color: var(--text);
+      border-style: dashed;
+      cursor: default;
+    }
+
+    @media (max-width: 520px) {
+      .topbar {
+        padding: 6px 10px;
+      }
+      .editor-scroll {
+        padding: 18px 14px 140px 14px;
+      }
+      .subtab-bar {
+        padding: 6px 12px 0 12px;
+      }
+      #gemini-ask-overlay {
+        right: 10px;
+        bottom: 10px;
+        width: calc(100vw - 20px);
+      }
+    }
+  </style>
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Minimal Header: Sidebar toggle, doc title, AI status, Undo, Font size -->
+    <header class="topbar">
+      <div class="topbar-left">
+        <button type="button" class="icon-btn" id="sidebar-toggle-btn" aria-label="Toggle documents sidebar (Ctrl+B)" title="Documents (Ctrl+B)">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="3" y="4" width="18" height="16" rx="2"></rect>
+            <line x1="9" y1="4" x2="9" y2="20"></line>
+          </svg>
+        </button>
+        <input type="text" id="doc-title-input" aria-label="Document title" placeholder="Untitled note" autocomplete="off" />
+      </div>
+      <div class="topbar-right">
+        <div class="ai-status" id="ai-status" role="status" aria-live="polite">
+          <span class="ai-status-dot"></span>
+          <span id="ai-status-text"></span>
+        </div>
+        <button type="button" class="icon-btn" id="undo-btn" aria-label="Undo (Ctrl+Z)" title="Undo (Ctrl+Z)" disabled>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <polyline points="9 14 4 9 9 4"></polyline>
+            <path d="M20 20v-7a4 4 0 0 0-4-4H4"></path>
+          </svg>
+        </button>
+        <div class="font-control-group" aria-label="Font size">
+          <button type="button" class="font-btn" id="font-dec-btn" aria-label="Decrease font size (Ctrl+-)" title="Smaller text (Ctrl+-)">A-</button>
+          <span class="font-size-label" id="font-size-label">18</span>
+          <button type="button" class="font-btn" id="font-inc-btn" aria-label="Increase font size (Ctrl+=)" title="Larger text (Ctrl+=)">A+</button>
+        </div>
+      </div>
+    </header>
+
+    <!-- In-Document Sub-Tabs (shown when doc has > 1 tab) -->
+    <nav class="subtab-bar" id="subtab-bar" aria-label="Document tabs"></nav>
+
+    <!-- Main Editor -->
+    <main class="editor-scroll" id="editor-scroll">
+      <div class="editor-container" id="editor-container"></div>
+    </main>
+  </div>
+
+  <!-- Sidebar Drawer (hidden by default) -->
+  <div class="sidebar-backdrop" id="sidebar-backdrop"></div>
+  <aside class="sidebar" id="sidebar" aria-label="Documents sidebar">
+    <div class="sidebar-header">
+      <span class="sidebar-title">Documents</span>
+      <div class="sidebar-actions">
+        <button type="button" class="icon-btn" id="new-doc-btn" aria-label="New document (Alt+N)" title="New document (Alt+N)">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <line x1="12" y1="5" x2="12" y2="19"></line>
+            <line x1="5" y1="12" x2="19" y2="12"></line>
+          </svg>
+        </button>
+        <button type="button" class="icon-btn" id="close-sidebar-btn" aria-label="Close sidebar (Esc)" title="Close (Esc)">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <line x1="18" y1="6" x2="6" y2="18"></line>
+            <line x1="6" y1="6" x2="18" y2="18"></line>
+          </svg>
+        </button>
+      </div>
+    </div>
+    <div class="doc-list" id="doc-list"></div>
+    <div class="sidebar-footer">
+      <div class="sidebar-shortcuts">
+        <span class="kbd">line;</span><span>Trigger Gemini AI</span>
+        <span class="kbd">Ctrl+B</span><span>Toggle sidebar</span>
+        <span class="kbd">Alt+N</span><span>New document</span>
+        <span class="kbd">Alt+T</span><span>New in-doc tab</span>
+        <span class="kbd">Alt+1-9</span><span>Switch in-doc tab</span>
+        <span class="kbd">Ctrl+Z</span><span>Undo (incl. AI)</span>
+        <span class="kbd">Ctrl+/-</span><span>Font size</span>
+      </div>
+      <button type="button" class="sidebar-key-btn" id="api-key-btn">Set Gemini API Key</button>
+    </div>
+  </aside>
+
+  <!-- Gemini Question Popup (matches matt-learning articles popup) -->
+  <div id="gemini-ask-overlay" role="region" aria-label="Ask Gemini">
+    <div class="gemini-ask-nav" id="gemini-ask-nav" style="display:none;">
+      <div class="gemini-ask-paginator">
+        <button type="button" id="gemini-page-prev" aria-label="Previous question">&#x2039;</button>
+        <span class="gemini-page-count" id="gemini-page-count">1 / 1</span>
+        <button type="button" id="gemini-page-next" aria-label="Next question">&#x203A;</button>
+      </div>
+      <div class="gemini-window-actions">
+        <button type="button" class="gemini-size-btn" aria-label="Minimize (40%)" title="Minimize (40%)"></button>
+        <button type="button" class="gemini-close-btn" aria-label="Close" title="Close (Esc)">&times;</button>
+      </div>
+    </div>
+    <div class="gemini-ask-messages" id="gemini-ask-messages"></div>
+    <form class="gemini-ask-form" id="gemini-ask-form">
+      <input type="text" id="gemini-ask-input" placeholder="Ask a follow-up..." autocomplete="off" />
+      <button type="submit" id="gemini-ask-send" aria-label="Send">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="square" stroke-linejoin="miter" aria-hidden="true">
+          <line x1="12" y1="19" x2="12" y2="5"></line>
+          <polyline points="5 12 12 5 19 12"></polyline>
+        </svg>
+      </button>
+    </form>
+  </div>
+
+  <script>
+    (function () {
+      'use strict';
+
+      /* ---------- Constants & Storage Keys ---------- */
+      var STORAGE_KEY = 'ml_notes_app_v1';
+      var GEMINI_API_KEY_STORAGE = 'matt_learning_gemini_api_key';
+      var GEMINI_MODEL_PRIMARY = 'gemini-3.5-flash-lite';
+      var GEMINI_MODEL_FALLBACK = 'gemini-3.1-flash-lite';
+      var MIN_FONT = 13;
+      var MAX_FONT = 28;
+      var MAX_UNDO = 60;
+
+      /* ---------- Helpers ---------- */
+      function uid(prefix) {
+        return (prefix || 'id') + '-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 7);
+      }
+
+      function clone(obj) {
+        return JSON.parse(JSON.stringify(obj));
+      }
+
+      function escapeHtml(str) {
+        return String(str || '')
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;');
+      }
+
+      function getGeminiApiKey() {
+        try { return (localStorage.getItem(GEMINI_API_KEY_STORAGE) || '').trim(); } catch (e) { return ''; }
+      }
+
+      function setGeminiApiKey(k) {
+        try {
+          if (k && k.trim()) { localStorage.setItem(GEMINI_API_KEY_STORAGE, k.trim()); }
+          else { localStorage.removeItem(GEMINI_API_KEY_STORAGE); }
+        } catch (e) {}
+        updateApiKeyButtonLabel();
+      }
+
+      function captureKeyFromUrl() {
+        var gemKey = '';
+        var syncTok = '';
+        if (location.hash) {
+          var gm = location.hash.match(/[#&](?:gemini|key)=([^&]+)/);
+          if (gm && gm[1]) { gemKey = decodeURIComponent(gm[1]); }
+          var sm = location.hash.match(/[#&]sync=([^&]+)/);
+          if (sm && sm[1]) { syncTok = decodeURIComponent(sm[1]); }
+        }
+        if (!gemKey && location.search) {
+          var gq = location.search.match(/[?&](?:gemini|key)=([^&]+)/);
+          if (gq && gq[1]) { gemKey = decodeURIComponent(gq[1]); }
+        }
+        if (syncTok) {
+          try { localStorage.setItem('matt_learning_gist_token', syncTok.trim()); } catch (e) {}
+        }
+        if (gemKey) {
+          setGeminiApiKey(gemKey);
+        }
+        if (gemKey || syncTok) {
+          try { history.replaceState(null, '', location.pathname); } catch (e) {}
+        }
+        /* If no Gemini key yet but Gist sync token is stored on this origin, fetch key from private Gist */
+        if (!getGeminiApiKey()) {
+          var tok = '';
+          try { tok = (localStorage.getItem('matt_learning_gist_token') || '').trim(); } catch (e) {}
+          if (tok) {
+            fetch('https://api.github.com/gists/b270eaafff8dc051eca22cc33b394235', {
+              headers: { 'Authorization': 'token ' + tok, 'Accept': 'application/vnd.github+json' }
+            }).then(function (r) { return r.ok ? r.json() : null; }).then(function (g) {
+              var raw = g && g.files && g.files['matt_learning_state.json'] && g.files['matt_learning_state.json'].content;
+              if (!raw) { return; }
+              var data = JSON.parse(raw);
+              if (data && data.geminiApiKey) {
+                setGeminiApiKey(data.geminiApiKey);
+              }
+            }).catch(function () {});
+          }
+        }
+      }
+
+      /* ---------- Default Starter State ---------- */
+      function createEmptyTab(title) {
+        return {
+          id: uid('tab'),
+          title: title || 'Notes',
+          blocks: [{ id: uid('b'), type: 'text', text: '', createdAt: Date.now() }]
+        };
+      }
+
+      function createDefaultState() {
+        var docId = uid('doc');
+        var tabId = uid('tab');
+        var now = Date.now();
+        return {
+          fontSize: 18,
+          activeDocId: docId,
+          docs: [
+            {
+              id: docId,
+              title: 'ML Learning Notes',
+              activeTabId: tabId,
+              tabs: [
+                {
+                  id: tabId,
+                  title: 'Notes',
+                  blocks: [
+                    { id: uid('b'), type: 'text', text: '# Scaled Dot-Product Attention', createdAt: now },
+                    { id: uid('b'), type: 'text', text: '1. Project input $X$ into $Q, K, V$ matrices', createdAt: now },
+                    { id: uid('b'), type: 'text', text: '2. Scale dot products by $\\frac{1}{\\sqrt{d_k}}$ to keep softmax gradients healthy', createdAt: now },
+                    { id: uid('b'), type: 'math', tex: '\\text{Attention}(Q, K, V) = \\text{softmax}\\left(\\frac{QK^\\top}{\\sqrt{d_k}}\\right)V', createdAt: now },
+                    {
+                      id: uid('b'),
+                      type: 'table',
+                      headers: ['Matrix', 'Shape', 'Role'],
+                      rows: [
+                        ['$Q$', '$(n, d_k)$', 'What each token is looking for'],
+                        ['$K$', '$(n, d_k)$', 'What each token advertises'],
+                        ['$V$', '$(n, d_v)$', 'Payload blended by attention weights']
+                      ],
+                      createdAt: now
+                    },
+                    { id: uid('b'), type: 'text', text: '', createdAt: now }
+                  ]
+                }
+              ]
+            }
+          ]
+        };
+      }
+
+      /* ---------- App State ---------- */
+      var state = null;
+      var focusedBlockId = null;
+      var undoStacks = {}; /* docId -> array of { snapshot, label, isAi } */
+      var redoStacks = {}; /* docId -> array of { snapshot, label, isAi } */
+      var activeAiRequests = 0;
+      var statusClearTimer = null;
+
+      /* Gemini Popup state */
+      var geminiChatTurns = [];
+      var geminiPageIdx = 0;
+      var geminiBusy = false;
+      var geminiIsMinimized = false;
+
+      function loadState() {
+        try {
+          var raw = localStorage.getItem(STORAGE_KEY);
+          if (raw) {
+            var parsed = JSON.parse(raw);
+            if (parsed && Array.isArray(parsed.docs) && parsed.docs.length > 0) {
+              state = parsed;
+              if (!state.fontSize) { state.fontSize = 18; }
+              if (!getDocById(state.activeDocId)) { state.activeDocId = state.docs[0].id; }
+              return;
+            }
+          }
+        } catch (e) {}
+        state = createDefaultState();
+      }
+
+      function saveState() {
+        try {
+          localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+        } catch (e) {}
+      }
+
+      function getDocById(id) {
+        return state.docs.find(function (d) { return d.id === id; }) || null;
+      }
+
+      function getActiveDoc() {
+        var doc = getDocById(state.activeDocId);
+        if (!doc) {
+          doc = state.docs[0];
+          state.activeDocId = doc.id;
+        }
+        return doc;
+      }
+
+      function getActiveTab(doc) {
+        doc = doc || getActiveDoc();
+        if (!doc.tabs || doc.tabs.length === 0) {
+          doc.tabs = [createEmptyTab('Notes')];
+        }
+        var tab = doc.tabs.find(function (t) { return t.id === doc.activeTabId; });
+        if (!tab) {
+          tab = doc.tabs[0];
+          doc.activeTabId = tab.id;
+        }
+        if (!tab.blocks || tab.blocks.length === 0) {
+          tab.blocks = [{ id: uid('b'), type: 'text', text: '', createdAt: Date.now() }];
+        }
+        return tab;
+      }
+
+      /* ---------- Undo / Redo ---------- */
+      function pushUndo(doc, label, isAi) {
+        doc = doc || getActiveDoc();
+        if (!undoStacks[doc.id]) { undoStacks[doc.id] = []; }
+        undoStacks[doc.id].push({
+          snapshot: clone({ title: doc.title, activeTabId: doc.activeTabId, tabs: doc.tabs }),
+          label: label || 'Edit',
+          isAi: Boolean(isAi)
+        });
+        if (undoStacks[doc.id].length > MAX_UNDO) {
+          undoStacks[doc.id].shift();
+        }
+        redoStacks[doc.id] = [];
+        updateUndoButton();
+      }
+
+      function performUndo() {
+        var doc = getActiveDoc();
+        var stack = undoStacks[doc.id];
+        if (!stack || stack.length === 0) { return false; }
+        var entry = stack.pop();
+        if (!redoStacks[doc.id]) { redoStacks[doc.id] = []; }
+        redoStacks[doc.id].push({
+          snapshot: clone({ title: doc.title, activeTabId: doc.activeTabId, tabs: doc.tabs }),
+          label: entry.label,
+          isAi: entry.isAi
+        });
+        doc.title = entry.snapshot.title;
+        doc.activeTabId = entry.snapshot.activeTabId;
+        doc.tabs = entry.snapshot.tabs;
+        saveState();
+        focusedBlockId = null;
+        renderAll();
+        showStatus('Undid: ' + entry.label, false, 2400);
+        return true;
+      }
+
+      function performRedo() {
+        var doc = getActiveDoc();
+        var stack = redoStacks[doc.id];
+        if (!stack || stack.length === 0) { return false; }
+        var entry = stack.pop();
+        if (!undoStacks[doc.id]) { undoStacks[doc.id] = []; }
+        undoStacks[doc.id].push({
+          snapshot: clone({ title: doc.title, activeTabId: doc.activeTabId, tabs: doc.tabs }),
+          label: entry.label,
+          isAi: entry.isAi
+        });
+        doc.title = entry.snapshot.title;
+        doc.activeTabId = entry.snapshot.activeTabId;
+        doc.tabs = entry.snapshot.tabs;
+        saveState();
+        focusedBlockId = null;
+        renderAll();
+        showStatus('Redid: ' + entry.label, false, 2000);
+        return true;
+      }
+
+      function updateUndoButton() {
+        var doc = getActiveDoc();
+        var stack = undoStacks[doc.id] || [];
+        var btn = document.getElementById('undo-btn');
+        if (btn) {
+          btn.disabled = stack.length === 0;
+          var last = stack[stack.length - 1];
+          btn.title = last ? ('Undo: ' + last.label + ' (Ctrl+Z)') : 'Undo (Ctrl+Z)';
+        }
+      }
+
+      /* ---------- Status Indicator ---------- */
+      function showStatus(text, persist, durationMs) {
+        var box = document.getElementById('ai-status');
+        var label = document.getElementById('ai-status-text');
+        if (!box || !label) { return; }
+        if (statusClearTimer) {
+          clearTimeout(statusClearTimer);
+          statusClearTimer = null;
+        }
+        if (!text) {
+          box.classList.remove('visible');
+          return;
+        }
+        label.textContent = text;
+        box.classList.add('visible');
+        if (!persist) {
+          statusClearTimer = setTimeout(function () {
+            if (activeAiRequests > 0) {
+              label.textContent = activeAiRequests === 1 ? 'Gemini thinking...' : ('Gemini (' + activeAiRequests + ')...');
+            } else {
+              box.classList.remove('visible');
+            }
+          }, durationMs || 3200);
+        }
+      }
+
+      /* ---------- Font Size ---------- */
+      function applyFontSize() {
+        var sz = Math.max(MIN_FONT, Math.min(MAX_FONT, state.fontSize || 18));
+        state.fontSize = sz;
+        document.documentElement.style.setProperty('--editor-font-size', sz + 'px');
+        var lbl = document.getElementById('font-size-label');
+        if (lbl) { lbl.textContent = String(sz); }
+        saveState();
+      }
+
+      function changeFontSize(delta) {
+        state.fontSize = Math.max(MIN_FONT, Math.min(MAX_FONT, (state.fontSize || 18) + delta));
+        applyFontSize();
+        resizeAllTextareas();
+      }
+
+      /* ---------- KaTeX & Inline Markdown Rendering ---------- */
+      function renderMathIn(el) {
+        if (!el || typeof window.katex === 'undefined') { return; }
+        /* Walk text nodes and replace $$...$$ and $...$ */
+        var walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT, null, false);
+        var nodes = [];
+        var n;
+        while ((n = walker.nextNode())) {
+          if (n.parentElement && (n.parentElement.closest('code') || n.parentElement.closest('pre') || n.parentElement.closest('.katex'))) {
+            continue;
+          }
+          if (n.nodeValue && n.nodeValue.indexOf('$') !== -1) {
+            nodes.push(n);
+          }
+        }
+        nodes.forEach(function (textNode) {
+          var str = textNode.nodeValue;
+          var parts = str.split(/(\$\$[\s\S]+?\$\$|\$(?:\\.|[^$\\\n])+\$)/g);
+          if (parts.length <= 1) { return; }
+          var frag = document.createDocumentFragment();
+          parts.forEach(function (part) {
+            if (!part) { return; }
+            if (part.length >= 4 && part.slice(0, 2) === '$$' && part.slice(-2) === '$$') {
+              var spanD = document.createElement('span');
+              try {
+                window.katex.render(part.slice(2, -2).trim(), spanD, { displayMode: true, throwOnError: false });
+              } catch (e) {
+                spanD.textContent = part;
+              }
+              frag.appendChild(spanD);
+            } else if (part.length >= 2 && part[0] === '$' && part[part.length - 1] === '$') {
+              var spanI = document.createElement('span');
+              try {
+                window.katex.render(part.slice(1, -1).trim(), spanI, { displayMode: false, throwOnError: false });
+              } catch (e) {
+                spanI.textContent = part;
+              }
+              frag.appendChild(spanI);
+            } else {
+              frag.appendChild(document.createTextNode(part));
+            }
+          });
+          if (textNode.parentNode) {
+            textNode.parentNode.replaceChild(frag, textNode);
+          }
+        });
+      }
+
+      function renderInlineMarkdown(text) {
+        /* Protect inline math $...$ before applying markdown so underscores inside LaTeX aren't turned into italics */
+        var mathTokens = [];
+        var protectedStr = String(text || '').replace(/(\$\$[\s\S]+?\$\$|\$(?:\\.|[^$\\\n])+\$)/g, function (m) {
+          var idx = mathTokens.length;
+          mathTokens.push(m);
+          return '@@MATH' + idx + '@@';
+        });
+
+        var safe = escapeHtml(protectedStr);
+        safe = safe.replace(/`([^`\n]+)`/g, '<code>$1</code>');
+        safe = safe.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
+        safe = safe.replace(/(^|[^*])\*([^*\n]+)\*(?!\*)/g, '$1<em>$2</em>');
+
+        safe = safe.replace(/@@MATH(\d+)@@/g, function (_, idx) {
+          return escapeHtml(mathTokens[Number(idx)] || '');
+        });
+        return safe;
+      }
+
+      function classifyTextBlock(text) {
+        var t = text || '';
+        if (/^###\s+/.test(t)) { return { kind: 'h3', body: t.replace(/^###\s+/, '') }; }
+        if (/^##\s+/.test(t)) { return { kind: 'h2', body: t.replace(/^##\s+/, '') }; }
+        if (/^#\s+/.test(t)) { return { kind: 'h1', body: t.replace(/^#\s+/, '') }; }
+        if (/^>\s?/.test(t)) { return { kind: 'quote', body: t.replace(/^>\s?/, '') }; }
+        if (/^---+$/.test(t.trim())) { return { kind: 'hr', body: '' }; }
+        var olMatch = t.match(/^(\d+)\.\s+(.*)$/);
+        if (olMatch) { return { kind: 'ol', num: parseInt(olMatch[1], 10), body: olMatch[2] }; }
+        var ulMatch = t.match(/^[-*]\s+(.*)$/);
+        if (ulMatch) { return { kind: 'ul', body: ulMatch[1] }; }
+        return { kind: 'p', body: t };
+      }
+
+      function renumberOrderedLists(blocks) {
+        var counter = 0;
+        for (var i = 0; i < blocks.length; i++) {
+          var b = blocks[i];
+          if (b.type === 'text' && !b.pendingAi) {
+            var m = (b.text || '').match(/^(\d+)\.\s(.*)$/);
+            if (m) {
+              counter++;
+              b.text = counter + '. ' + m[2];
+              continue;
+            }
+          }
+          counter = 0;
+        }
+      }
+
+      function autoResizeTextarea(ta) {
+        if (!ta) { return; }
+        ta.style.height = 'auto';
+        ta.style.height = ta.scrollHeight + 'px';
+      }
+
+      function resizeAllTextareas() {
+        document.querySelectorAll('.block-input, .block-code textarea').forEach(autoResizeTextarea);
+      }
+
+      /* ---------- Rendering: Sidebar, Subtabs, Editor ---------- */
+      function renderSidebar() {
+        var list = document.getElementById('doc-list');
+        if (!list) { return; }
+        list.innerHTML = '';
+        state.docs.forEach(function (doc) {
+          var row = document.createElement('div');
+          row.className = 'doc-item' + (doc.id === state.activeDocId ? ' active' : '');
+          row.setAttribute('data-doc-id', doc.id);
+
+          var titleSpan = document.createElement('span');
+          titleSpan.className = 'doc-item-title';
+          titleSpan.textContent = doc.title || 'Untitled';
+          row.appendChild(titleSpan);
+
+          var btns = document.createElement('div');
+          btns.className = 'doc-item-btns';
+
+          var renBtn = document.createElement('button');
+          renBtn.type = 'button';
+          renBtn.className = 'doc-item-btn';
+          renBtn.title = 'Rename';
+          renBtn.setAttribute('aria-label', 'Rename document');
+          renBtn.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"></path><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"></path></svg>';
+          renBtn.addEventListener('click', function (e) {
+            e.stopPropagation();
+            var next = window.prompt('Rename document:', doc.title || '');
+            if (next !== null && next.trim()) {
+              doc.title = next.trim();
+              saveState();
+              renderSidebar();
+              if (doc.id === state.activeDocId) {
+                document.getElementById('doc-title-input').value = doc.title;
+              }
+            }
+          });
+          btns.appendChild(renBtn);
+
+          if (state.docs.length > 1) {
+            var delBtn = document.createElement('button');
+            delBtn.type = 'button';
+            delBtn.className = 'doc-item-btn';
+            delBtn.title = 'Remove document';
+            delBtn.setAttribute('aria-label', 'Remove document');
+            delBtn.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>';
+            delBtn.addEventListener('click', function (e) {
+              e.stopPropagation();
+              removeDoc(doc.id);
+            });
+            btns.appendChild(delBtn);
+          }
+
+          row.appendChild(btns);
+          row.addEventListener('click', function () {
+            selectDoc(doc.id);
+            closeSidebar();
+          });
+          list.appendChild(row);
+        });
+      }
+
+      function renderSubtabs() {
+        var bar = document.getElementById('subtab-bar');
+        if (!bar) { return; }
+        var doc = getActiveDoc();
+        if (!doc.tabs || doc.tabs.length <= 1) {
+          bar.classList.remove('visible');
+          bar.innerHTML = '';
+          return;
+        }
+        bar.classList.add('visible');
+        bar.innerHTML = '';
+        doc.tabs.forEach(function (tab, idx) {
+          var btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'subtab-item' + (tab.id === doc.activeTabId ? ' active' : '');
+          btn.title = 'Alt+' + (idx + 1) + ' (double-click to rename)';
+
+          var lbl = document.createElement('span');
+          lbl.textContent = tab.title || ('Tab ' + (idx + 1));
+          btn.appendChild(lbl);
+
+          if (doc.tabs.length > 1) {
+            var x = document.createElement('span');
+            x.className = 'subtab-close';
+            x.textContent = '×';
+            x.title = 'Close tab';
+            x.addEventListener('click', function (e) {
+              e.stopPropagation();
+              removeSubtab(tab.id);
+            });
+            btn.appendChild(x);
+          }
+
+          btn.addEventListener('click', function () {
+            doc.activeTabId = tab.id;
+            focusedBlockId = null;
+            saveState();
+            renderSubtabs();
+            renderEditor();
+          });
+          btn.addEventListener('dblclick', function (e) {
+            e.stopPropagation();
+            var next = window.prompt('Rename tab:', tab.title || '');
+            if (next !== null && next.trim()) {
+              pushUndo(doc, 'Rename tab', false);
+              tab.title = next.trim();
+              saveState();
+              renderSubtabs();
+            }
+          });
+          bar.appendChild(btn);
+        });
+
+        var addBtn = document.createElement('button');
+        addBtn.type = 'button';
+        addBtn.className = 'subtab-add';
+        addBtn.title = 'New in-document tab (Alt+T)';
+        addBtn.setAttribute('aria-label', 'New in-document tab');
+        addBtn.textContent = '+';
+        addBtn.addEventListener('click', function () {
+          addSubtab();
+        });
+        bar.appendChild(addBtn);
+      }
+
+      function renderEditor(focusTarget) {
+        var container = document.getElementById('editor-container');
+        if (!container) { return; }
+        var doc = getActiveDoc();
+        var tab = getActiveTab(doc);
+        renumberOrderedLists(tab.blocks);
+
+        container.innerHTML = '';
+
+        tab.blocks.forEach(function (block, idx) {
+          var el = buildBlockElement(block, idx, tab);
+          container.appendChild(el);
+        });
+
+        updateUndoButton();
+
+        if (focusTarget && focusTarget.blockId) {
+          focusBlock(focusTarget.blockId, focusTarget.caret);
+        }
+      }
+
+      function buildBlockElement(block, idx, tab) {
+        if (block.type === 'math') {
+          return buildMathBlock(block, idx, tab);
+        }
+        if (block.type === 'table') {
+          return buildTableBlock(block, idx, tab);
+        }
+        if (block.type === 'code') {
+          return buildCodeBlock(block, idx, tab);
+        }
+        return buildTextBlock(block, idx, tab);
+      }
+
+      function buildTextBlock(block, idx, tab) {
+        var wrap = document.createElement('div');
+        var info = classifyTextBlock(block.text);
+        wrap.className = 'block block-text block-' + info.kind + (block.pendingAi ? ' is-pending' : '');
+        wrap.setAttribute('data-block-id', block.id);
+
+        if (block.pendingAi) {
+          var txtSpan = document.createElement('span');
+          txtSpan.textContent = block.text;
+          var badge = document.createElement('span');
+          badge.className = 'pending-badge';
+          badge.textContent = 'Gemini...';
+          wrap.appendChild(txtSpan);
+          wrap.appendChild(badge);
+          return wrap;
+        }
+
+        if (focusedBlockId === block.id) {
+          var ta = document.createElement('textarea');
+          ta.className = 'block-input';
+          ta.rows = 1;
+          ta.value = block.text || '';
+          ta.setAttribute('spellcheck', 'true');
+          ta.placeholder = (tab.blocks.length === 1 && idx === 0)
+            ? 'Start typing... end any line with ; to trigger Gemini'
+            : '';
+
+          ta.addEventListener('input', function () {
+            block.text = ta.value;
+            /* Live heading class update */
+            var nextInfo = classifyTextBlock(block.text);
+            wrap.className = 'block block-text block-' + nextInfo.kind;
+            autoResizeTextarea(ta);
+            saveState();
+
+            /* Semicolon trigger at end of non-empty line */
+            if (shouldTriggerSemicolon(ta)) {
+              var promptText = block.text.slice(0, -1).trim();
+              if (promptText) {
+                triggerGeminiFromBlock(block, promptText);
+              }
+            }
+          });
+
+          ta.addEventListener('keydown', function (e) {
+            handleTextBlockKeydown(e, block, ta);
+          });
+
+          ta.addEventListener('blur', function () {
+            if (focusedBlockId === block.id) {
+              focusedBlockId = null;
+              /* Re-render just this block into view mode */
+              var doc = getActiveDoc();
+              var curTab = getActiveTab(doc);
+              var curIdx = curTab.blocks.findIndex(function (b) { return b.id === block.id; });
+              if (curIdx !== -1 && wrap.parentNode) {
+                var viewEl = buildTextBlock(block, curIdx, curTab);
+                wrap.parentNode.replaceChild(viewEl, wrap);
+              }
+            }
+          });
+
+          wrap.appendChild(ta);
+          setTimeout(function () { autoResizeTextarea(ta); }, 0);
+        } else {
+          var view = document.createElement('div');
+          view.className = 'block-view' + (!block.text ? ' is-empty' : '');
+          if (!block.text && idx === tab.blocks.length - 1) {
+            view.setAttribute('data-placeholder', tab.blocks.length === 1
+              ? 'Start typing... end any line with ; to trigger Gemini'
+              : '');
+          }
+
+          if (info.kind === 'hr') {
+            view.innerHTML = '<hr>';
+          } else if (info.kind === 'ol') {
+            view.innerHTML = '<span class="list-marker">' + info.num + '.</span><span class="list-content">' + renderInlineMarkdown(info.body) + '</span>';
+            renderMathIn(view);
+          } else if (info.kind === 'ul') {
+            view.innerHTML = '<span class="list-marker">&bull;</span><span class="list-content">' + renderInlineMarkdown(info.body) + '</span>';
+            renderMathIn(view);
+          } else {
+            view.innerHTML = renderInlineMarkdown(info.body);
+            renderMathIn(view);
+          }
+
+          view.addEventListener('mousedown', function (e) {
+            e.preventDefault();
+            focusBlock(block.id, 'end');
+          });
+          wrap.appendChild(view);
+        }
+
+        return wrap;
+      }
+
+      function buildMathBlock(block, idx, tab) {
+        var wrap = document.createElement('div');
+        wrap.className = 'block block-math';
+        wrap.setAttribute('data-block-id', block.id);
+        wrap.setAttribute('tabindex', '0');
+        wrap.setAttribute('title', 'Rendered LaTeX (Backspace to delete, Enter for new line below)');
+
+        if (typeof window.katex !== 'undefined') {
+          try {
+            window.katex.render(block.tex || '', wrap, { displayMode: true, throwOnError: false });
+          } catch (e) {
+            wrap.textContent = '$$' + (block.tex || '') + '$$';
+          }
+        } else {
+          wrap.textContent = '$$' + (block.tex || '') + '$$';
+        }
+
+        wrap.addEventListener('keydown', function (e) {
+          var doc = getActiveDoc();
+          var curTab = getActiveTab(doc);
+          var curIdx = curTab.blocks.findIndex(function (b) { return b.id === block.id; });
+          if (curIdx === -1) { return; }
+          if (e.key === 'ArrowUp') {
+            e.preventDefault();
+            if (curIdx > 0) { focusBlock(curTab.blocks[curIdx - 1].id, 'end'); }
+          } else if (e.key === 'ArrowDown') {
+            e.preventDefault();
+            if (curIdx < curTab.blocks.length - 1) {
+              focusBlock(curTab.blocks[curIdx + 1].id, 'start');
+            } else {
+              var nb = { id: uid('b'), type: 'text', text: '', createdAt: Date.now() };
+              curTab.blocks.push(nb);
+              saveState();
+              renderEditor({ blockId: nb.id, caret: 0 });
+            }
+          } else if (e.key === 'Enter') {
+            e.preventDefault();
+            var nb2 = { id: uid('b'), type: 'text', text: '', createdAt: Date.now() };
+            curTab.blocks.splice(curIdx + 1, 0, nb2);
+            saveState();
+            renderEditor({ blockId: nb2.id, caret: 0 });
+          } else if (e.key === 'Backspace' || e.key === 'Delete') {
+            e.preventDefault();
+            pushUndo(doc, 'Delete LaTeX block', false);
+            curTab.blocks.splice(curIdx, 1);
+            if (curTab.blocks.length === 0) {
+              curTab.blocks.push({ id: uid('b'), type: 'text', text: '', createdAt: Date.now() });
+            }
+            var targetIdx = Math.max(0, curIdx - 1);
+            saveState();
+            renderEditor({ blockId: curTab.blocks[targetIdx].id, caret: 'end' });
+          }
+        });
+
+        return wrap;
+      }
+
+      function buildCodeBlock(block, idx, tab) {
+        var wrap = document.createElement('div');
+        wrap.className = 'block block-code';
+        wrap.setAttribute('data-block-id', block.id);
+
+        if (block.lang) {
+          var langEl = document.createElement('div');
+          langEl.className = 'block-code-lang';
+          langEl.textContent = block.lang;
+          wrap.appendChild(langEl);
+        }
+
+        var ta = document.createElement('textarea');
+        ta.value = block.code || '';
+        ta.rows = Math.max(1, (block.code || '').split('\n').length);
+        ta.setAttribute('spellcheck', 'false');
+
+        ta.addEventListener('input', function () {
+          block.code = ta.value;
+          autoResizeTextarea(ta);
+          saveState();
+        });
+
+        ta.addEventListener('keydown', function (e) {
+          var doc = getActiveDoc();
+          var curTab = getActiveTab(doc);
+          var curIdx = curTab.blocks.findIndex(function (b) { return b.id === block.id; });
+          if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+            e.preventDefault();
+            var nb = { id: uid('b'), type: 'text', text: '', createdAt: Date.now() };
+            curTab.blocks.splice(curIdx + 1, 0, nb);
+            saveState();
+            renderEditor({ blockId: nb.id, caret: 0 });
+          } else if (e.key === 'ArrowUp' && ta.selectionStart === 0 && ta.selectionEnd === 0) {
+            if (curIdx > 0) {
+              e.preventDefault();
+              focusBlock(curTab.blocks[curIdx - 1].id, 'end');
+            }
+          } else if (e.key === 'ArrowDown' && ta.selectionStart === ta.value.length) {
+            e.preventDefault();
+            if (curIdx < curTab.blocks.length - 1) {
+              focusBlock(curTab.blocks[curIdx + 1].id, 'start');
+            } else {
+              var nb2 = { id: uid('b'), type: 'text', text: '', createdAt: Date.now() };
+              curTab.blocks.push(nb2);
+              saveState();
+              renderEditor({ blockId: nb2.id, caret: 0 });
+            }
+          } else if (e.key === 'Backspace' && !ta.value) {
+            e.preventDefault();
+            pushUndo(doc, 'Delete code block', false);
+            curTab.blocks.splice(curIdx, 1);
+            if (curTab.blocks.length === 0) {
+              curTab.blocks.push({ id: uid('b'), type: 'text', text: '', createdAt: Date.now() });
+            }
+            saveState();
+            renderEditor({ blockId: curTab.blocks[Math.max(0, curIdx - 1)].id, caret: 'end' });
+          }
+        });
+
+        wrap.appendChild(ta);
+        setTimeout(function () { autoResizeTextarea(ta); }, 0);
+        return wrap;
+      }
+
+      function buildTableBlock(block, idx, tab) {
+        if (!Array.isArray(block.headers) || block.headers.length === 0) {
+          block.headers = ['Column 1', 'Column 2'];
+        }
+        if (!Array.isArray(block.rows)) {
+          block.rows = [['', '']];
+        }
+        var colCount = block.headers.length;
+        block.rows.forEach(function (r) {
+          while (r.length < colCount) { r.push(''); }
+        });
+
+        var wrap = document.createElement('div');
+        wrap.className = 'block block-table';
+        wrap.setAttribute('data-block-id', block.id);
+
+        var table = document.createElement('table');
+        table.className = 'note-table';
+
+        var thead = document.createElement('thead');
+        var hr = document.createElement('tr');
+        block.headers.forEach(function (hText, cIdx) {
+          var th = createEditableCell('th', hText, -1, cIdx, block);
+          hr.appendChild(th);
+        });
+        thead.appendChild(hr);
+        table.appendChild(thead);
+
+        var tbody = document.createElement('tbody');
+        block.rows.forEach(function (rowArr, rIdx) {
+          var tr = document.createElement('tr');
+          for (var cIdx = 0; cIdx < colCount; cIdx++) {
+            var td = createEditableCell('td', rowArr[cIdx] || '', rIdx, cIdx, block);
+            tr.appendChild(td);
+          }
+          tbody.appendChild(tr);
+        });
+        table.appendChild(tbody);
+        wrap.appendChild(table);
+
+        var ctrls = document.createElement('div');
+        ctrls.className = 'table-controls';
+
+        var addRowBtn = document.createElement('button');
+        addRowBtn.type = 'button';
+        addRowBtn.className = 'table-ctrl-btn';
+        addRowBtn.textContent = '+ row';
+        addRowBtn.addEventListener('click', function () {
+          pushUndo(getActiveDoc(), 'Add table row', false);
+          block.rows.push(new Array(block.headers.length).fill(''));
+          saveState();
+          renderEditor();
+          focusTableCell(block.id, block.rows.length - 1, 0);
+        });
+
+        var addColBtn = document.createElement('button');
+        addColBtn.type = 'button';
+        addColBtn.className = 'table-ctrl-btn';
+        addColBtn.textContent = '+ col';
+        addColBtn.addEventListener('click', function () {
+          pushUndo(getActiveDoc(), 'Add table column', false);
+          block.headers.push('Col ' + (block.headers.length + 1));
+          block.rows.forEach(function (r) { r.push(''); });
+          saveState();
+          renderEditor();
+          focusTableCell(block.id, -1, block.headers.length - 1);
+        });
+
+        var delRowBtn = document.createElement('button');
+        delRowBtn.type = 'button';
+        delRowBtn.className = 'table-ctrl-btn';
+        delRowBtn.textContent = '- row';
+        delRowBtn.addEventListener('click', function () {
+          if (block.rows.length <= 1) { return; }
+          pushUndo(getActiveDoc(), 'Remove table row', false);
+          block.rows.pop();
+          saveState();
+          renderEditor();
+        });
+
+        var delColBtn = document.createElement('button');
+        delColBtn.type = 'button';
+        delColBtn.className = 'table-ctrl-btn';
+        delColBtn.textContent = '- col';
+        delColBtn.addEventListener('click', function () {
+          if (block.headers.length <= 1) { return; }
+          pushUndo(getActiveDoc(), 'Remove table column', false);
+          block.headers.pop();
+          block.rows.forEach(function (r) { r.pop(); });
+          saveState();
+          renderEditor();
+        });
+
+        var delTblBtn = document.createElement('button');
+        delTblBtn.type = 'button';
+        delTblBtn.className = 'table-ctrl-btn';
+        delTblBtn.textContent = 'delete table';
+        delTblBtn.addEventListener('click', function () {
+          var doc = getActiveDoc();
+          var curTab = getActiveTab(doc);
+          var curIdx = curTab.blocks.findIndex(function (b) { return b.id === block.id; });
+          if (curIdx === -1) { return; }
+          pushUndo(doc, 'Delete table', false);
+          curTab.blocks.splice(curIdx, 1);
+          if (curTab.blocks.length === 0) {
+            curTab.blocks.push({ id: uid('b'), type: 'text', text: '', createdAt: Date.now() });
+          }
+          saveState();
+          renderEditor({ blockId: curTab.blocks[Math.max(0, curIdx - 1)].id, caret: 'end' });
+        });
+
+        ctrls.appendChild(addRowBtn);
+        ctrls.appendChild(addColBtn);
+        ctrls.appendChild(delRowBtn);
+        ctrls.appendChild(delColBtn);
+        ctrls.appendChild(delTblBtn);
+        wrap.appendChild(ctrls);
+
+        return wrap;
+      }
+
+      function createEditableCell(tag, rawValue, rIdx, cIdx, block) {
+        var cell = document.createElement(tag);
+        cell.contentEditable = 'true';
+        cell.setAttribute('data-r', String(rIdx));
+        cell.setAttribute('data-c', String(cIdx));
+
+        function renderCellView() {
+          var val = rIdx === -1 ? (block.headers[cIdx] || '') : ((block.rows[rIdx] && block.rows[rIdx][cIdx]) || '');
+          cell.innerHTML = renderInlineMarkdown(val);
+          renderMathIn(cell);
+        }
+
+        renderCellView();
+
+        cell.addEventListener('focus', function () {
+          focusedBlockId = null;
+          var val = rIdx === -1 ? (block.headers[cIdx] || '') : ((block.rows[rIdx] && block.rows[rIdx][cIdx]) || '');
+          cell.textContent = val;
+        });
+
+        cell.addEventListener('input', function () {
+          var val = cell.textContent || '';
+          if (rIdx === -1) {
+            block.headers[cIdx] = val;
+          } else if (block.rows[rIdx]) {
+            block.rows[rIdx][cIdx] = val;
+          }
+          saveState();
+        });
+
+        cell.addEventListener('blur', function () {
+          renderCellView();
+        });
+
+        cell.addEventListener('keydown', function (e) {
+          var cols = block.headers.length;
+          var rows = block.rows.length;
+
+          if (e.key === 'Tab') {
+            e.preventDefault();
+            var nextC = cIdx + (e.shiftKey ? -1 : 1);
+            var nextR = rIdx;
+            if (nextC >= cols) {
+              nextC = 0;
+              nextR++;
+            } else if (nextC < 0) {
+              nextC = cols - 1;
+              nextR--;
+            }
+            if (nextR >= rows) {
+              block.rows.push(new Array(cols).fill(''));
+              saveState();
+              renderEditor();
+              focusTableCell(block.id, rows, 0);
+            } else if (nextR >= -1) {
+              focusTableCell(block.id, nextR, nextC);
+            }
+          } else if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+            e.preventDefault();
+            var doc = getActiveDoc();
+            var curTab = getActiveTab(doc);
+            var curIdx = curTab.blocks.findIndex(function (b) { return b.id === block.id; });
+            var nb = { id: uid('b'), type: 'text', text: '', createdAt: Date.now() };
+            curTab.blocks.splice(curIdx + 1, 0, nb);
+            saveState();
+            renderEditor({ blockId: nb.id, caret: 0 });
+          } else if (e.key === 'Enter' && !e.shiftKey) {
+            e.preventDefault();
+            if (rIdx + 1 < rows) {
+              focusTableCell(block.id, rIdx + 1, cIdx);
+            } else {
+              block.rows.push(new Array(cols).fill(''));
+              saveState();
+              renderEditor();
+              focusTableCell(block.id, rows, cIdx);
+            }
+          } else if (e.key === 'ArrowUp' && rIdx === -1) {
+            var doc2 = getActiveDoc();
+            var curTab2 = getActiveTab(doc2);
+            var curIdx2 = curTab2.blocks.findIndex(function (b) { return b.id === block.id; });
+            if (curIdx2 > 0) {
+              e.preventDefault();
+              focusBlock(curTab2.blocks[curIdx2 - 1].id, 'end');
+            }
+          } else if (e.key === 'ArrowDown' && rIdx === rows - 1) {
+            var doc3 = getActiveDoc();
+            var curTab3 = getActiveTab(doc3);
+            var curIdx3 = curTab3.blocks.findIndex(function (b) { return b.id === block.id; });
+            e.preventDefault();
+            if (curIdx3 < curTab3.blocks.length - 1) {
+              focusBlock(curTab3.blocks[curIdx3 + 1].id, 'start');
+            } else {
+              var nb3 = { id: uid('b'), type: 'text', text: '', createdAt: Date.now() };
+              curTab3.blocks.push(nb3);
+              saveState();
+              renderEditor({ blockId: nb3.id, caret: 0 });
+            }
+          }
+        });
+
+        return cell;
+      }
+
+      function focusTableCell(blockId, rIdx, cIdx) {
+        var el = document.querySelector('[data-block-id="' + blockId + '"] [data-r="' + rIdx + '"][data-c="' + cIdx + '"]');
+        if (el) {
+          el.focus();
+          try {
+            var range = document.createRange();
+            range.selectNodeContents(el);
+            range.collapse(false);
+            var sel = window.getSelection();
+            sel.removeAllRanges();
+            sel.addRange(range);
+          } catch (e) {}
+        }
+      }
+
+      /* ---------- Focus Management ---------- */
+      function focusBlock(blockId, caret) {
+        var doc = getActiveDoc();
+        var tab = getActiveTab(doc);
+        var idx = tab.blocks.findIndex(function (b) { return b.id === blockId; });
+        if (idx === -1) { return; }
+        var block = tab.blocks[idx];
+
+        if (block.type === 'text' && !block.pendingAi) {
+          var prevId = focusedBlockId;
+          focusedBlockId = block.id;
+
+          /* Swap previous focused block back to view mode if different */
+          if (prevId && prevId !== block.id) {
+            var prevWrap = document.querySelector('[data-block-id="' + prevId + '"]');
+            var prevIdx = tab.blocks.findIndex(function (b) { return b.id === prevId; });
+            if (prevWrap && prevWrap.parentNode && prevIdx !== -1) {
+              prevWrap.parentNode.replaceChild(buildTextBlock(tab.blocks[prevIdx], prevIdx, tab), prevWrap);
+            }
+          }
+
+          var wrap = document.querySelector('[data-block-id="' + block.id + '"]');
+          if (!wrap) { return; }
+          var ta = wrap.querySelector('.block-input');
+          if (!ta) {
+            var editWrap = buildTextBlock(block, idx, tab);
+            wrap.parentNode.replaceChild(editWrap, wrap);
+            ta = editWrap.querySelector('.block-input');
+          }
+          if (ta) {
+            ta.focus();
+            autoResizeTextarea(ta);
+            var pos = ta.value.length;
+            if (caret === 'start' || caret === 0) { pos = 0; }
+            else if (typeof caret === 'number') { pos = Math.max(0, Math.min(ta.value.length, caret)); }
+            try { ta.setSelectionRange(pos, pos); } catch (e) {}
+          }
+        } else if (block.type === 'math') {
+          focusedBlockId = null;
+          var mathEl = document.querySelector('[data-block-id="' + block.id + '"]');
+          if (mathEl) { mathEl.focus(); }
+        } else if (block.type === 'code') {
+          focusedBlockId = null;
+          var codeTa = document.querySelector('[data-block-id="' + block.id + '"] textarea');
+          if (codeTa) {
+            codeTa.focus();
+            var cPos = caret === 'start' ? 0 : codeTa.value.length;
+            try { codeTa.setSelectionRange(cPos, cPos); } catch (e) {}
+          }
+        } else if (block.type === 'table') {
+          focusedBlockId = null;
+          if (caret === 'end') {
+            focusTableCell(block.id, Math.max(-1, block.rows.length - 1), Math.max(0, block.headers.length - 1));
+          } else {
+            focusTableCell(block.id, -1, 0);
+          }
+        }
+      }
+
+      /* ---------- Keyboard Handling in Text Blocks ---------- */
+      function handleTextBlockKeydown(e, block, ta) {
+        var doc = getActiveDoc();
+        var tab = getActiveTab(doc);
+        var idx = tab.blocks.findIndex(function (b) { return b.id === block.id; });
+        if (idx === -1) { return; }
+
+        if (e.key === 'Enter' && !e.shiftKey) {
+          e.preventDefault();
+          var val = ta.value;
+          var start = ta.selectionStart;
+          var end = ta.selectionEnd;
+          var before = val.slice(0, start);
+          var after = val.slice(end);
+
+          /* Check ordered list continuation */
+          var olMatch = before.match(/^(\d+)\.\s(.*)$/);
+          if (olMatch) {
+            if (!olMatch[2].trim() && !after.trim()) {
+              /* Empty list item -> exit list */
+              block.text = '';
+              renumberOrderedLists(tab.blocks);
+              saveState();
+              renderEditor({ blockId: block.id, caret: 0 });
+              return;
+            }
+            var nextNum = parseInt(olMatch[1], 10) + 1;
+            block.text = before;
+            var newOlBlock = { id: uid('b'), type: 'text', text: nextNum + '. ' + after, createdAt: Date.now() };
+            tab.blocks.splice(idx + 1, 0, newOlBlock);
+            renumberOrderedLists(tab.blocks);
+            saveState();
+            renderEditor({ blockId: newOlBlock.id, caret: (String(nextNum).length + 2) });
+            return;
+          }
+
+          /* Check unordered list continuation */
+          var ulMatch = before.match(/^([-*])\s(.*)$/);
+          if (ulMatch) {
+            if (!ulMatch[2].trim() && !after.trim()) {
+              block.text = '';
+              saveState();
+              renderEditor({ blockId: block.id, caret: 0 });
+              return;
+            }
+            block.text = before;
+            var newUlBlock = { id: uid('b'), type: 'text', text: ulMatch[1] + ' ' + after, createdAt: Date.now() };
+            tab.blocks.splice(idx + 1, 0, newUlBlock);
+            saveState();
+            renderEditor({ blockId: newUlBlock.id, caret: 2 });
+            return;
+          }
+
+          /* Normal line split */
+          block.text = before;
+          var nextBlock = { id: uid('b'), type: 'text', text: after, createdAt: Date.now() };
+          tab.blocks.splice(idx + 1, 0, nextBlock);
+          saveState();
+          renderEditor({ blockId: nextBlock.id, caret: 0 });
+          return;
+        }
+
+        if (e.key === 'Backspace' && ta.selectionStart === 0 && ta.selectionEnd === 0) {
+          /* If list prefix, strip prefix first */
+          if (/^(\d+\.\s|[-*]\s)/.test(block.text)) {
+            e.preventDefault();
+            block.text = block.text.replace(/^(\d+\.\s|[-*]\s)/, '');
+            renumberOrderedLists(tab.blocks);
+            saveState();
+            renderEditor({ blockId: block.id, caret: 0 });
+            return;
+          }
+
+          if (idx > 0) {
+            e.preventDefault();
+            var prev = tab.blocks[idx - 1];
+            if (prev.type === 'text' && !prev.pendingAi) {
+              var joinPos = (prev.text || '').length;
+              prev.text = (prev.text || '') + (block.text || '');
+              tab.blocks.splice(idx, 1);
+              renumberOrderedLists(tab.blocks);
+              saveState();
+              renderEditor({ blockId: prev.id, caret: joinPos });
+            } else if (!block.text) {
+              tab.blocks.splice(idx, 1);
+              saveState();
+              renderEditor({ blockId: prev.id, caret: 'end' });
+            } else {
+              focusBlock(prev.id, 'end');
+            }
+          }
+          return;
+        }
+
+        if (e.key === 'ArrowUp') {
+          var beforeCaret = ta.value.slice(0, ta.selectionStart);
+          if (beforeCaret.indexOf('\n') === -1 && idx > 0) {
+            e.preventDefault();
+            focusBlock(tab.blocks[idx - 1].id, 'end');
+          }
+          return;
+        }
+
+        if (e.key === 'ArrowDown') {
+          var afterCaret = ta.value.slice(ta.selectionEnd);
+          if (afterCaret.indexOf('\n') === -1 && idx < tab.blocks.length - 1) {
+            e.preventDefault();
+            focusBlock(tab.blocks[idx + 1].id, 'start');
+          }
+          return;
+        }
+      }
+
+      /* ---------- Semicolon Trigger Logic ---------- */
+      function shouldTriggerSemicolon(ta) {
+        var val = ta.value;
+        if (!val || val.length < 2) { return false; }
+        /* Must be at the very end of the line */
+        if (ta.selectionStart !== val.length || ta.selectionEnd !== val.length) { return false; }
+        if (val[val.length - 1] !== ';') { return false; }
+        /* Do not trigger if escaped \; */
+        if (val.length >= 2 && val[val.length - 2] === '\\') { return false; }
+        /* Do not trigger if inside unclosed $...$ math */
+        var dollars = 0;
+        for (var i = 0; i < val.length; i++) {
+          if (val[i] === '$' && (i === 0 || val[i - 1] !== '\\')) { dollars++; }
+        }
+        if (dollars % 2 === 1) { return false; }
+        /* Must have actual non-whitespace prompt before ; */
+        var prompt = val.slice(0, -1).trim();
+        if (!prompt) { return false; }
+        return true;
+      }
+
+      function serializeTabForAi(doc, tab) {
+        var lines = [];
+        lines.push('Document Title: ' + (doc.title || 'Untitled'));
+        if (doc.tabs.length > 1) {
+          lines.push('In-Document Tabs: ' + doc.tabs.map(function (t, i) {
+            return (i + 1) + '. "' + t.title + '"' + (t.id === tab.id ? ' [ACTIVE]' : '');
+          }).join(', '));
+        }
+        lines.push('Active Tab: "' + tab.title + '"');
+        lines.push('');
+        lines.push('=== ACTIVE TAB BLOCKS ===');
+        tab.blocks.forEach(function (b) {
+          if (b.type === 'text') {
+            lines.push('[' + b.id + '] (text): ' + b.text);
+          } else if (b.type === 'math') {
+            lines.push('[' + b.id + '] (math): $$' + b.tex + '$$');
+          } else if (b.type === 'code') {
+            lines.push('[' + b.id + '] (code ' + (b.lang || '') + '):\n' + b.code);
+          } else if (b.type === 'table') {
+            var headerRow = '| ' + (b.headers || []).join(' | ') + ' |';
+            var bodyRows = (b.rows || []).map(function (r) { return '| ' + r.join(' | ') + ' |'; }).join('\n');
+            lines.push('[' + b.id + '] (table):\n' + headerRow + '\n' + bodyRows);
+          }
+        });
+        return lines.join('\n');
+      }
+
+      function triggerGeminiFromBlock(triggerBlock, promptText) {
+        var apiKey = getGeminiApiKey();
+        if (!apiKey) {
+          var entered = window.prompt('Paste your Gemini API key (saved ONLY to localStorage on this device):', '');
+          if (!entered || !entered.trim()) { return; }
+          apiKey = entered.trim();
+          setGeminiApiKey(apiKey);
+        }
+
+        var doc = getActiveDoc();
+        var tab = getActiveTab(doc);
+        var docId = doc.id;
+        var tabId = tab.id;
+        var reqId = uid('ai');
+        var reqStartTime = Date.now();
+
+        /* Capture context BEFORE adding the new blank line below */
+        triggerBlock.text = promptText;
+        var fullContext = serializeTabForAi(doc, tab);
+        var triggerBlockId = triggerBlock.id;
+
+        /* Mark trigger block pending and move cursor to a fresh line below so user can keep typing */
+        triggerBlock.pendingAi = reqId;
+        var idx = tab.blocks.findIndex(function (b) { return b.id === triggerBlockId; });
+        var nextFocusId = null;
+        if (idx !== -1 && idx + 1 < tab.blocks.length && tab.blocks[idx + 1].type === 'text' && !tab.blocks[idx + 1].text && !tab.blocks[idx + 1].pendingAi) {
+          nextFocusId = tab.blocks[idx + 1].id;
+        } else {
+          var freshBlock = { id: uid('b'), type: 'text', text: '', createdAt: Date.now() + 1 };
+          tab.blocks.splice(idx + 1, 0, freshBlock);
+          nextFocusId = freshBlock.id;
+        }
+
+        saveState();
+        renderEditor({ blockId: nextFocusId, caret: 0 });
+
+        activeAiRequests++;
+        showStatus(activeAiRequests === 1 ? 'Gemini thinking...' : ('Gemini (' + activeAiRequests + ')...'), true);
+
+        var sysPrompt = [
+          'You are an intelligent AI assistant embedded in a keyboard-first ML learning notetaker.',
+          'The user triggered you by typing a semicolon (;) at the end of a line.',
+          'You have the full content of their active document tab with block IDs like [b-xxx].',
+          '',
+          'DECIDE INTENT:',
+          '1. If the user is asking a QUESTION (e.g. "what is...", "why...", "how does...", "explain...", "is my formula above right?", "compare X and Y" without asking to insert/write into the doc), return action="answer".',
+          '2. If the user is asking to MODIFY, FORMAT, RENDER, CLEAN UP, ADD TO, OR ORGANIZE the document (e.g. "render above as latex", "make a table of...", "clean up my notes", "put this into tabs for intuition and math", "add a tab for examples", "turn this into a numbered list", "write the formula for softmax here", "fix typos"), return action="edit".',
+          '',
+          'OUTPUT STRICT JSON ONLY (no markdown fences, no commentary outside JSON):',
+          '',
+          'For a QUESTION:',
+          '{"action": "answer", "answer": "Concise, direct plain-English answer. Use $...$ or $$...$$ for LaTeX math. Easy to scan on E-ink."}',
+          '',
+          'For an EDIT:',
+          '{',
+          '  "action": "edit",',
+          '  "summary": "Short 3-6 word summary of edit",',
+          '  "ops": [ ... ]',
+          '}',
+          '',
+          'AVAILABLE OPS:',
+          '- {"op": "replace", "blockId": "b-...", "blocks": [BLOCK, ...]}  (replaces a specific block with 1+ blocks)',
+          '- {"op": "insert_after", "blockId": "b-...", "blocks": [BLOCK, ...]}  (inserts blocks after a specific block)',
+          '- {"op": "delete", "blockId": "b-..."}  (deletes a specific block)',
+          '- {"op": "replace_tab", "blocks": [BLOCK, ...]}  (replaces all blocks in the active tab — use for whole-tab cleanup/reorganization)',
+          '- {"op": "set_tabs", "tabs": [{"title": "Tab Name", "blocks": [BLOCK, ...]}, ...], "activeIndex": 0}  (creates/reorganizes in-document tabs)',
+          '- {"op": "add_tab", "title": "Tab Name", "blocks": [BLOCK, ...], "switchTo": true}  (adds a new in-document tab)',
+          '',
+          'BLOCK SCHEMAS:',
+          '- {"type": "text", "text": "..."}  (supports # / ## / ### headings, 1. numbered lists, - bullets, **bold**, *italic*, `code`, inline $latex$)',
+          '- {"type": "math", "tex": "..."}  (display LaTeX WITHOUT $$ delimiters)',
+          '- {"type": "table", "headers": ["Col1", "Col2"], "rows": [["r1c1", "r1c2"]]}  (cells can contain inline $latex$)',
+          '- {"type": "code", "lang": "python", "code": "..."}',
+          '',
+          'IMPORTANT RULES FOR EDITS:',
+          '- ALWAYS remove or replace the trigger block ([' + triggerBlockId + ']) so the user\'s command line does not remain in the notes.',
+          '- Prefer targeted replace/insert_after/delete ops over replace_tab whenever possible so concurrent user typing elsewhere in the document is preserved.',
+          '- For math rendering requests (e.g. "render as latex"), convert the target equation into a {"type": "math", "tex": "..."} block (or inline $...$ if part of a sentence).'
+        ].join('\n');
+
+        var userMsg = fullContext + '\n\n=== TRIGGER ===\nTrigger Block ID: ' + triggerBlockId + '\nUser Prompt: ' + promptText;
+
+        callGeminiGenerate(GEMINI_MODEL_PRIMARY, apiKey, sysPrompt, [{ role: 'user', parts: [{ text: userMsg }] }], 1, true)
+          .then(function (res) {
+            var parsed = parseJsonFromGemini(res.text);
+            if (!parsed || !parsed.action) {
+              /* Fallback: treat plain text as an answer */
+              parsed = { action: 'answer', answer: res.text };
+            }
+            handleAiResult(docId, tabId, triggerBlockId, reqId, reqStartTime, promptText, parsed);
+          })
+          .catch(function (err) {
+            var msg = (err && err.message) ? err.message : 'Request failed';
+            if (err && (err.status === 400 || err.status === 401 || err.status === 403) && /api key|unauthenticated|credential/i.test(msg)) {
+              setGeminiApiKey('');
+            }
+            clearPendingFlag(docId, tabId, triggerBlockId, reqId);
+            showStatus('Gemini error: ' + msg, false, 4500);
+          })
+          .then(function () {
+            activeAiRequests = Math.max(0, activeAiRequests - 1);
+            if (activeAiRequests > 0) {
+              showStatus(activeAiRequests === 1 ? 'Gemini thinking...' : ('Gemini (' + activeAiRequests + ')...'), true);
+            }
+          });
+      }
+
+      function clearPendingFlag(docId, tabId, triggerBlockId, reqId) {
+        var doc = getDocById(docId);
+        if (!doc) { return; }
+        var tab = doc.tabs.find(function (t) { return t.id === tabId; });
+        if (!tab) { return; }
+        var blk = tab.blocks.find(function (b) { return b.id === triggerBlockId && b.pendingAi === reqId; });
+        if (blk) {
+          delete blk.pendingAi;
+          saveState();
+          if (doc.id === state.activeDocId && tab.id === doc.activeTabId) {
+            rerenderPreservingFocus();
+          }
+        }
+      }
+
+      function normalizeBlocks(rawBlocks) {
+        if (!Array.isArray(rawBlocks)) { return []; }
+        var now = Date.now();
+        return rawBlocks.map(function (b) {
+          if (!b || typeof b !== 'object') { return null; }
+          if (b.type === 'math') {
+            var tex = String(b.tex || b.text || '').trim().replace(/^\$\$|\$\$$/g, '').trim();
+            return { id: uid('b'), type: 'math', tex: tex, createdAt: now };
+          }
+          if (b.type === 'table') {
+            var headers = Array.isArray(b.headers) && b.headers.length ? b.headers.map(String) : ['Column 1', 'Column 2'];
+            var rows = Array.isArray(b.rows) ? b.rows.map(function (r) {
+              var arr = Array.isArray(r) ? r.map(String) : [String(r)];
+              while (arr.length < headers.length) { arr.push(''); }
+              return arr.slice(0, headers.length);
+            }) : [new Array(headers.length).fill('')];
+            return { id: uid('b'), type: 'table', headers: headers, rows: rows, createdAt: now };
+          }
+          if (b.type === 'code') {
+            return { id: uid('b'), type: 'code', lang: String(b.lang || ''), code: String(b.code || b.text || ''), createdAt: now };
+          }
+          return { id: uid('b'), type: 'text', text: String(b.text || ''), createdAt: now };
+        }).filter(Boolean);
+      }
+
+      function handleAiResult(docId, tabId, triggerBlockId, reqId, reqStartTime, promptText, parsed) {
+        var doc = getDocById(docId);
+        if (!doc) { return; }
+        var tab = doc.tabs.find(function (t) { return t.id === tabId; });
+
+        if (parsed.action === 'answer') {
+          /* Remove the trigger prompt block cleanly */
+          if (tab) {
+            var tIdx = tab.blocks.findIndex(function (b) { return b.id === triggerBlockId && b.pendingAi === reqId; });
+            if (tIdx !== -1) {
+              tab.blocks.splice(tIdx, 1);
+              if (tab.blocks.length === 0) {
+                tab.blocks.push({ id: uid('b'), type: 'text', text: '', createdAt: Date.now() });
+              }
+            }
+            saveState();
+            if (doc.id === state.activeDocId && tab.id === doc.activeTabId) {
+              rerenderPreservingFocus();
+            }
+          }
+          showStatus('', false);
+          openGeminiPopupWithAnswer(promptText, parsed.answer || '');
+          return;
+        }
+
+        if (parsed.action === 'edit' && Array.isArray(parsed.ops)) {
+          /* Save undo snapshot (with pendingAi stripped so undoing restores the clean pre-edit prompt line) */
+          var preSnap = clone({ title: doc.title, activeTabId: doc.activeTabId, tabs: doc.tabs });
+          preSnap.tabs.forEach(function (t) {
+            t.blocks.forEach(function (b) { delete b.pendingAi; });
+          });
+          if (!undoStacks[doc.id]) { undoStacks[doc.id] = []; }
+          undoStacks[doc.id].push({
+            snapshot: preSnap,
+            label: 'AI: ' + (parsed.summary || promptText.slice(0, 32)),
+            isAi: true
+          });
+          if (undoStacks[doc.id].length > MAX_UNDO) { undoStacks[doc.id].shift(); }
+          redoStacks[doc.id] = [];
+
+          /* Collect any blocks the user created AFTER reqStartTime so replace_tab / set_tabs never wipes concurrent typing */
+          var concurrentBlocks = [];
+          if (tab) {
+            concurrentBlocks = tab.blocks.filter(function (b) {
+              return b.createdAt && b.createdAt > reqStartTime && (b.type !== 'text' || (b.text && b.text.trim()));
+            });
+          }
+
+          var triggerHandled = false;
+
+          parsed.ops.forEach(function (op) {
+            if (!op || !op.op) { return; }
+            if (op.op === 'replace' && tab && op.blockId) {
+              var i = tab.blocks.findIndex(function (b) { return b.id === op.blockId; });
+              if (i !== -1) {
+                var newBlks = normalizeBlocks(op.blocks);
+                tab.blocks.splice.apply(tab.blocks, [i, 1].concat(newBlks));
+                if (op.blockId === triggerBlockId) { triggerHandled = true; }
+              }
+            } else if (op.op === 'insert_after' && tab && op.blockId) {
+              var i2 = tab.blocks.findIndex(function (b) { return b.id === op.blockId; });
+              if (i2 !== -1) {
+                var newBlks2 = normalizeBlocks(op.blocks);
+                tab.blocks.splice.apply(tab.blocks, [i2 + 1, 0].concat(newBlks2));
+              }
+            } else if (op.op === 'delete' && tab && op.blockId) {
+              var i3 = tab.blocks.findIndex(function (b) { return b.id === op.blockId; });
+              if (i3 !== -1) {
+                tab.blocks.splice(i3, 1);
+                if (op.blockId === triggerBlockId) { triggerHandled = true; }
+              }
+            } else if (op.op === 'replace_tab' && tab) {
+              var replaced = normalizeBlocks(op.blocks);
+              tab.blocks = replaced.concat(concurrentBlocks);
+              triggerHandled = true;
+            } else if (op.op === 'set_tabs' && Array.isArray(op.tabs) && op.tabs.length > 0) {
+              var builtTabs = op.tabs.map(function (tSpec, idx) {
+                var blks = normalizeBlocks(tSpec.blocks);
+                if (blks.length === 0) {
+                  blks = [{ id: uid('b'), type: 'text', text: '', createdAt: Date.now() }];
+                }
+                return {
+                  id: uid('tab'),
+                  title: String(tSpec.title || ('Tab ' + (idx + 1))),
+                  blocks: blks
+                };
+              });
+              var actIdx = Math.max(0, Math.min(builtTabs.length - 1, Number(op.activeIndex) || 0));
+              if (concurrentBlocks.length > 0) {
+                builtTabs[actIdx].blocks = builtTabs[actIdx].blocks.concat(concurrentBlocks);
+              }
+              doc.tabs = builtTabs;
+              doc.activeTabId = builtTabs[actIdx].id;
+              tab = builtTabs[actIdx];
+              triggerHandled = true;
+            } else if (op.op === 'add_tab') {
+              var newTabBlks = normalizeBlocks(op.blocks);
+              if (newTabBlks.length === 0) {
+                newTabBlks = [{ id: uid('b'), type: 'text', text: '', createdAt: Date.now() }];
+              }
+              var nt = { id: uid('tab'), title: String(op.title || ('Tab ' + (doc.tabs.length + 1))), blocks: newTabBlks };
+              doc.tabs.push(nt);
+              if (op.switchTo !== false) {
+                doc.activeTabId = nt.id;
+              }
+            }
+          });
+
+          /* Ensure trigger block is always removed after an edit */
+          if (!triggerHandled && tab) {
+            var remIdx = tab.blocks.findIndex(function (b) { return b.id === triggerBlockId && b.pendingAi === reqId; });
+            if (remIdx !== -1) {
+              tab.blocks.splice(remIdx, 1);
+            }
+          }
+
+          if (tab && tab.blocks.length === 0) {
+            tab.blocks.push({ id: uid('b'), type: 'text', text: '', createdAt: Date.now() });
+          }
+
+          /* Ensure there's an empty trailing text line if the last block is math/table/code */
+          if (tab) {
+            var lastB = tab.blocks[tab.blocks.length - 1];
+            if (lastB && lastB.type !== 'text') {
+              tab.blocks.push({ id: uid('b'), type: 'text', text: '', createdAt: Date.now() });
+            }
+            renumberOrderedLists(tab.blocks);
+          }
+
+          saveState();
+          if (doc.id === state.activeDocId) {
+            renderSubtabs();
+            rerenderPreservingFocus();
+          }
+          showStatus('AI: ' + (parsed.summary || 'Edited') + ' · Ctrl+Z undo', false, 4000);
+        }
+      }
+
+      function rerenderPreservingFocus() {
+        var activeEl = document.activeElement;
+        var savedBlockId = focusedBlockId;
+        var savedStart = null;
+        var savedEnd = null;
+        var savedTablePos = null;
+
+        if (activeEl && activeEl.classList && activeEl.classList.contains('block-input')) {
+          savedStart = activeEl.selectionStart;
+          savedEnd = activeEl.selectionEnd;
+        } else if (activeEl && activeEl.hasAttribute && activeEl.hasAttribute('data-r')) {
+          var tblWrap = activeEl.closest('[data-block-id]');
+          if (tblWrap) {
+            savedTablePos = {
+              blockId: tblWrap.getAttribute('data-block-id'),
+              r: activeEl.getAttribute('data-r'),
+              c: activeEl.getAttribute('data-c')
+            };
+          }
+        }
+
+        renderEditor();
+
+        var doc = getActiveDoc();
+        var tab = getActiveTab(doc);
+        if (savedBlockId && tab.blocks.some(function (b) { return b.id === savedBlockId && b.type === 'text' && !b.pendingAi; })) {
+          focusBlock(savedBlockId, savedStart !== null ? savedStart : 'end');
+          var ta = document.querySelector('[data-block-id="' + savedBlockId + '"] .block-input');
+          if (ta && savedStart !== null && savedEnd !== null) {
+            try { ta.setSelectionRange(savedStart, savedEnd); } catch (e) {}
+          }
+        } else if (savedTablePos) {
+          focusTableCell(savedTablePos.blockId, Number(savedTablePos.r), Number(savedTablePos.c));
+        }
+      }
+
+      /* ---------- Gemini API Call ---------- */
+      function parseJsonFromGemini(raw) {
+        var cleaned = String(raw || '').trim()
+          .replace(/^```(?:json)?\s*/i, '')
+          .replace(/\s*```$/, '')
+          .trim();
+        try { return JSON.parse(cleaned); } catch (e) {}
+        var m = cleaned.match(/\{[\s\S]*\}/);
+        if (m) {
+          try { return JSON.parse(m[0]); } catch (e2) {}
+        }
+        return null;
+      }
+
+      function callGeminiGenerate(modelName, apiKey, systemText, contents, attempt, jsonMode) {
+        var url = 'https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(modelName) + ':generateContent?key=' + encodeURIComponent(apiKey);
+        var genCfg = { temperature: 0.25 };
+        if (jsonMode) {
+          genCfg.responseMimeType = 'application/json';
+        }
+        return fetch(url, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            systemInstruction: { parts: [{ text: systemText }] },
+            contents: contents,
+            generationConfig: genCfg
+          })
+        }).then(function (res) {
+          return res.json().catch(function () { return {}; }).then(function (data) {
+            if (!res.ok) {
+              var status = res.status;
+              var msg = (data && data.error && data.error.message) ? data.error.message : ('HTTP ' + status);
+              var err = new Error(msg);
+              err.status = status;
+              throw err;
+            }
+            var parts = (data && data.candidates && data.candidates[0] && data.candidates[0].content && data.candidates[0].content.parts) || [];
+            var textOut = parts.map(function (p) { return p.text || ''; }).join('').trim();
+            if (!textOut) { throw new Error('Empty response from ' + modelName); }
+            return { text: textOut, model: modelName };
+          });
+        }).catch(function (err) {
+          var tries = attempt || 1;
+          if ((err.status === 503 || err.status === 429) && tries < 2) {
+            return new Promise(function (resolve) { setTimeout(resolve, 900); }).then(function () {
+              return callGeminiGenerate(modelName, apiKey, systemText, contents, tries + 1, jsonMode);
+            });
+          }
+          if ((err.status === 503 || err.status === 429 || err.status === 404) && modelName === GEMINI_MODEL_PRIMARY) {
+            return callGeminiGenerate(GEMINI_MODEL_FALLBACK, apiKey, systemText, contents, 1, jsonMode);
+          }
+          throw err;
+        });
+      }
+
+      /* ---------- Gemini Popup (Articles Project Style) ---------- */
+      function formatGeminiHtml(raw) {
+        var mathTokens = [];
+        var protectedStr = String(raw || '').replace(/(\$\$[\s\S]+?\$\$|\$(?:\\.|[^$\\\n])+\$)/g, function (m) {
+          var idx = mathTokens.length;
+          mathTokens.push(m);
+          return '@@MATH' + idx + '@@';
+        });
+
+        var safe = escapeHtml(protectedStr);
+        safe = safe.replace(/```([a-zA-Z0-9_-]*)\n([\s\S]*?)```/g, function (_, _lang, code) {
+          return '<pre><code>' + code.trim() + '</code></pre>';
+        });
+        safe = safe.replace(/`([^`\n]+)`/g, '<code>$1</code>');
+        safe = safe.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
+
+        var blocks = safe.split(/\n{2,}/);
+        var html = blocks.map(function (b) {
+          var trimmed = b.trim();
+          if (!trimmed) { return ''; }
+          if (trimmed.indexOf('<pre>') === 0) { return trimmed; }
+          var lines = trimmed.split('\n');
+          var isUl = lines.every(function (l) { return /^(\*|-)\s+/.test(l.trim()); });
+          if (isUl) {
+            return '<ul>' + lines.map(function (l) {
+              return '<li>' + l.trim().replace(/^(\*|-)\s+/, '') + '</li>';
+            }).join('') + '</ul>';
+          }
+          var isOl = lines.every(function (l) { return /^\d+\.\s+/.test(l.trim()); });
+          if (isOl) {
+            return '<ol>' + lines.map(function (l) {
+              return '<li>' + l.trim().replace(/^\d+\.\s+/, '') + '</li>';
+            }).join('') + '</ol>';
+          }
+          return '<p>' + lines.join('<br>') + '</p>';
+        }).join('');
+
+        return html.replace(/@@MATH(\d+)@@/g, function (_, idx) {
+          return escapeHtml(mathTokens[Number(idx)] || '');
+        });
+      }
+
+      function getGeminiSizeBtnSvg(minimized) {
+        if (minimized) {
+          return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="square" stroke-linejoin="miter" aria-hidden="true"><rect x="4" y="4" width="16" height="16"></rect></svg>';
+        }
+        return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="square" aria-hidden="true"><line x1="5" y1="12" x2="19" y2="12"></line></svg>';
+      }
+
+      function getGeminiWindowActionsHtml(extraClass) {
+        var cls = extraClass ? (' ' + extraClass) : '';
+        var label = geminiIsMinimized ? 'Maximize (85%)' : 'Minimize (40%)';
+        return '<div class="gemini-window-actions' + cls + '">' +
+          '<button type="button" class="gemini-size-btn" aria-label="' + label + '" title="' + label + '">' +
+            getGeminiSizeBtnSvg(geminiIsMinimized) +
+          '</button>' +
+          '<button type="button" class="gemini-close-btn" aria-label="Close" title="Close (Esc)">&times;</button>' +
+        '</div>';
+      }
+
+      function updateGeminiSizeButtons() {
+        var ov = document.getElementById('gemini-ask-overlay');
+        if (ov) { ov.classList.toggle('is-minimized', Boolean(geminiIsMinimized)); }
+        var label = geminiIsMinimized ? 'Maximize (85%)' : 'Minimize (40%)';
+        var svg = getGeminiSizeBtnSvg(geminiIsMinimized);
+        document.querySelectorAll('#gemini-ask-overlay .gemini-size-btn').forEach(function (btn) {
+          btn.setAttribute('aria-label', label);
+          btn.setAttribute('title', label);
+          btn.innerHTML = svg;
+        });
+      }
+
+      function renderGeminiMessages() {
+        var box = document.getElementById('gemini-ask-messages');
+        var nav = document.getElementById('gemini-ask-nav');
+        if (!box) { return; }
+        if (geminiChatTurns.length === 0) {
+          box.className = 'gemini-ask-messages';
+          box.innerHTML = '';
+          if (nav) { nav.style.display = 'none'; }
+          return;
+        }
+        if (geminiPageIdx < 0) { geminiPageIdx = 0; }
+        if (geminiPageIdx >= geminiChatTurns.length) { geminiPageIdx = geminiChatTurns.length - 1; }
+        var turn = geminiChatTurns[geminiPageIdx];
+
+        if (nav) {
+          if (geminiChatTurns.length > 1) {
+            nav.style.display = 'flex';
+            var prevBtn = document.getElementById('gemini-page-prev');
+            var nextBtn = document.getElementById('gemini-page-next');
+            var countEl = document.getElementById('gemini-page-count');
+            if (prevBtn) { prevBtn.disabled = geminiPageIdx === 0; }
+            if (nextBtn) { nextBtn.disabled = geminiPageIdx === geminiChatTurns.length - 1; }
+            if (countEl) { countEl.textContent = (geminiPageIdx + 1) + ' / ' + geminiChatTurns.length; }
+          } else {
+            nav.style.display = 'none';
+          }
+        }
+
+        box.className = 'gemini-ask-messages has-turns';
+        var qHtml = '<p>' + escapeHtml(turn.q || '').replace(/\n/g, '<br>') + '</p>';
+        var aHtml = formatGeminiHtml(turn.a || '');
+        var inlineActionsHtml = geminiChatTurns.length === 1
+          ? getGeminiWindowActionsHtml('gemini-inline-close')
+          : '';
+        box.innerHTML =
+          '<div class="gemini-msg gemini-msg-user' + (geminiChatTurns.length === 1 ? ' has-inline-close' : '') + '">' +
+            '<div class="gemini-msg-body">' + qHtml + '</div>' +
+            inlineActionsHtml +
+          '</div>' +
+          '<div class="gemini-msg gemini-msg-model">' +
+            '<div class="gemini-msg-body">' + aHtml + '</div>' +
+          '</div>';
+        updateGeminiSizeButtons();
+        renderMathIn(box);
+        box.scrollTop = 0;
+      }
+
+      function isGeminiPopupOpen() {
+        var ov = document.getElementById('gemini-ask-overlay');
+        return Boolean(ov && ov.classList.contains('open'));
+      }
+
+      function openGeminiPopupWithAnswer(q, a) {
+        geminiChatTurns.push({ q: q, a: a });
+        geminiPageIdx = geminiChatTurns.length - 1;
+        var ov = document.getElementById('gemini-ask-overlay');
+        if (ov) { ov.classList.add('open'); }
+        renderGeminiMessages();
+        var inp = document.getElementById('gemini-ask-input');
+        if (inp) {
+          setTimeout(function () { inp.focus(); }, 10);
+        }
+      }
+
+      function closeGeminiPopup() {
+        var ov = document.getElementById('gemini-ask-overlay');
+        var inp = document.getElementById('gemini-ask-input');
+        if (inp) {
+          inp.value = '';
+          inp.blur();
+        }
+        geminiIsMinimized = false;
+        geminiChatTurns = [];
+        geminiPageIdx = 0;
+        renderGeminiMessages();
+        updateGeminiSizeButtons();
+        if (ov) { ov.classList.remove('open'); }
+        /* Return focus to editor */
+        var tab = getActiveTab();
+        var lastText = tab.blocks[tab.blocks.length - 1];
+        if (lastText) { focusBlock(lastText.id, 'end'); }
+      }
+
+      function submitPopupFollowup() {
+        if (geminiBusy) { return; }
+        var inp = document.getElementById('gemini-ask-input');
+        var sendBtn = document.getElementById('gemini-ask-send');
+        if (!inp) { return; }
+        var q = inp.value.trim();
+        if (!q) { return; }
+
+        var apiKey = getGeminiApiKey();
+        if (!apiKey || q.toLowerCase() === '/key') {
+          var entered = window.prompt('Paste your Gemini API key (saved ONLY to localStorage):', apiKey || '');
+          if (!entered || !entered.trim()) { return; }
+          apiKey = entered.trim();
+          setGeminiApiKey(apiKey);
+          if (q.toLowerCase() === '/key') {
+            inp.value = '';
+            return;
+          }
+        }
+
+        inp.value = '';
+        var pendingIdx = geminiChatTurns.push({ q: q, a: 'Thinking...' }) - 1;
+        geminiPageIdx = pendingIdx;
+        geminiBusy = true;
+        if (sendBtn) { sendBtn.disabled = true; }
+        renderGeminiMessages();
+
+        var doc = getActiveDoc();
+        var tab = getActiveTab(doc);
+        var sysPrompt =
+          'You are a concise, direct ML & math tutor helping the user with their notes. ' +
+          'Answer directly in plain English with concrete numbers when helpful. Use $...$ or $$...$$ for LaTeX math. ' +
+          'Keep answers compact and easy to scan on an E-ink screen.\n\n' +
+          serializeTabForAi(doc, tab);
+
+        var contents = [];
+        for (var i = 0; i < pendingIdx; i++) {
+          var t = geminiChatTurns[i];
+          if (!t.isError) {
+            contents.push({ role: 'user', parts: [{ text: t.q }] });
+            contents.push({ role: 'model', parts: [{ text: t.a }] });
+          }
+        }
+        contents.push({ role: 'user', parts: [{ text: q }] });
+
+        callGeminiGenerate(GEMINI_MODEL_PRIMARY, apiKey, sysPrompt, contents, 1, false)
+          .then(function (res) {
+            if (geminiChatTurns[pendingIdx]) {
+              geminiChatTurns[pendingIdx] = { q: q, a: res.text };
+            }
+          })
+          .catch(function (err) {
+            var msg = (err && err.message) ? err.message : 'Request failed.';
+            if (err && (err.status === 400 || err.status === 401 || err.status === 403) && /api key|unauthenticated|credential/i.test(msg)) {
+              setGeminiApiKey('');
+            }
+            if (geminiChatTurns[pendingIdx]) {
+              geminiChatTurns[pendingIdx] = { q: q, a: 'Error: ' + msg, isError: true };
+            }
+          })
+          .then(function () {
+            geminiBusy = false;
+            if (sendBtn) { sendBtn.disabled = false; }
+            renderGeminiMessages();
+            if (isGeminiPopupOpen() && inp) { inp.focus(); }
+          });
+      }
+
+      /* ---------- Document & Subtab Management ---------- */
+      function selectDoc(docId) {
+        if (!getDocById(docId)) { return; }
+        state.activeDocId = docId;
+        focusedBlockId = null;
+        saveState();
+        renderAll();
+        var tab = getActiveTab();
+        if (tab.blocks.length > 0) {
+          focusBlock(tab.blocks[tab.blocks.length - 1].id, 'end');
+        }
+      }
+
+      function addDoc() {
+        var newTab = createEmptyTab('Notes');
+        var newDoc = {
+          id: uid('doc'),
+          title: 'Untitled ' + (state.docs.length + 1),
+          activeTabId: newTab.id,
+          tabs: [newTab]
+        };
+        state.docs.push(newDoc);
+        state.activeDocId = newDoc.id;
+        focusedBlockId = null;
+        saveState();
+        renderAll();
+        closeSidebar();
+        focusBlock(newTab.blocks[0].id, 0);
+      }
+
+      function removeDoc(docId) {
+        if (state.docs.length <= 1) { return; }
+        var idx = state.docs.findIndex(function (d) { return d.id === docId; });
+        if (idx === -1) { return; }
+        var doc = state.docs[idx];
+        var hasContent = doc.tabs.some(function (t) {
+          return t.blocks.some(function (b) { return b.type !== 'text' || (b.text && b.text.trim()); });
+        });
+        if (hasContent && !window.confirm('Remove "' + (doc.title || 'Untitled') + '"?')) {
+          return;
+        }
+        state.docs.splice(idx, 1);
+        if (state.activeDocId === docId) {
+          state.activeDocId = state.docs[Math.max(0, idx - 1)].id;
+        }
+        focusedBlockId = null;
+        saveState();
+        renderAll();
+      }
+
+      function addSubtab(title) {
+        var doc = getActiveDoc();
+        pushUndo(doc, 'Add tab', false);
+        var nt = createEmptyTab(title || ('Tab ' + (doc.tabs.length + 1)));
+        doc.tabs.push(nt);
+        doc.activeTabId = nt.id;
+        focusedBlockId = null;
+        saveState();
+        renderSubtabs();
+        renderEditor({ blockId: nt.blocks[0].id, caret: 0 });
+      }
+
+      function removeSubtab(tabId) {
+        var doc = getActiveDoc();
+        if (doc.tabs.length <= 1) { return; }
+        var idx = doc.tabs.findIndex(function (t) { return t.id === tabId; });
+        if (idx === -1) { return; }
+        pushUndo(doc, 'Remove tab', false);
+        doc.tabs.splice(idx, 1);
+        if (doc.activeTabId === tabId) {
+          doc.activeTabId = doc.tabs[Math.max(0, idx - 1)].id;
+        }
+        focusedBlockId = null;
+        saveState();
+        renderSubtabs();
+        renderEditor();
+      }
+
+      /* ---------- Sidebar Open / Close ---------- */
+      function isSidebarOpen() {
+        return document.getElementById('sidebar').classList.contains('open');
+      }
+
+      function openSidebar() {
+        renderSidebar();
+        document.getElementById('sidebar').classList.add('open');
+        document.getElementById('sidebar-backdrop').classList.add('open');
+      }
+
+      function closeSidebar() {
+        document.getElementById('sidebar').classList.remove('open');
+        document.getElementById('sidebar-backdrop').classList.remove('open');
+      }
+
+      function toggleSidebar() {
+        if (isSidebarOpen()) { closeSidebar(); } else { openSidebar(); }
+      }
+
+      function updateApiKeyButtonLabel() {
+        var btn = document.getElementById('api-key-btn');
+        if (!btn) { return; }
+        btn.textContent = getGeminiApiKey() ? 'Update Gemini API Key (saved)' : 'Set Gemini API Key';
+      }
+
+      function renderAll() {
+        var doc = getActiveDoc();
+        var titleInp = document.getElementById('doc-title-input');
+        if (titleInp) { titleInp.value = doc.title || ''; }
+        applyFontSize();
+        renderSidebar();
+        renderSubtabs();
+        renderEditor();
+        updateApiKeyButtonLabel();
+      }
+
+      /* ---------- Global Event Listeners & Keyboard Shortcuts ---------- */
+      function initEvents() {
+        document.getElementById('sidebar-toggle-btn').addEventListener('click', toggleSidebar);
+        document.getElementById('close-sidebar-btn').addEventListener('click', closeSidebar);
+        document.getElementById('sidebar-backdrop').addEventListener('click', closeSidebar);
+        document.getElementById('new-doc-btn').addEventListener('click', addDoc);
+        document.getElementById('undo-btn').addEventListener('click', performUndo);
+        document.getElementById('font-dec-btn').addEventListener('click', function () { changeFontSize(-1); });
+        document.getElementById('font-inc-btn').addEventListener('click', function () { changeFontSize(1); });
+
+        document.getElementById('api-key-btn').addEventListener('click', function () {
+          var cur = getGeminiApiKey();
+          var entered = window.prompt('Paste your Gemini API key (saved ONLY to localStorage):', cur);
+          if (entered !== null) {
+            setGeminiApiKey(entered);
+          }
+        });
+
+        var titleInp = document.getElementById('doc-title-input');
+        titleInp.addEventListener('input', function () {
+          var doc = getActiveDoc();
+          doc.title = titleInp.value;
+          saveState();
+          renderSidebar();
+        });
+        titleInp.addEventListener('keydown', function (e) {
+          if (e.key === 'Enter' || e.key === 'ArrowDown') {
+            e.preventDefault();
+            var tab = getActiveTab();
+            if (tab.blocks.length > 0) { focusBlock(tab.blocks[0].id, 0); }
+          }
+        });
+
+        /* Clicking blank space below blocks focuses last block (or appends one) */
+        document.getElementById('editor-scroll').addEventListener('mousedown', function (e) {
+          if (e.target === this || e.target.id === 'editor-container') {
+            e.preventDefault();
+            var tab = getActiveTab();
+            var last = tab.blocks[tab.blocks.length - 1];
+            if (last && last.type === 'text' && !last.pendingAi) {
+              focusBlock(last.id, 'end');
+            } else {
+              var nb = { id: uid('b'), type: 'text', text: '', createdAt: Date.now() };
+              tab.blocks.push(nb);
+              saveState();
+              renderEditor({ blockId: nb.id, caret: 0 });
+            }
+          }
+        });
+
+        /* Popup events */
+        var ov = document.getElementById('gemini-ask-overlay');
+        ov.addEventListener('click', function (e) {
+          if (e.target.closest && e.target.closest('.gemini-size-btn')) {
+            e.preventDefault();
+            geminiIsMinimized = !geminiIsMinimized;
+            updateGeminiSizeButtons();
+            return;
+          }
+          if (e.target.closest && e.target.closest('.gemini-close-btn')) {
+            e.preventDefault();
+            closeGeminiPopup();
+          }
+        });
+        document.getElementById('gemini-page-prev').addEventListener('click', function () {
+          if (geminiPageIdx > 0) { geminiPageIdx--; renderGeminiMessages(); }
+        });
+        document.getElementById('gemini-page-next').addEventListener('click', function () {
+          if (geminiPageIdx < geminiChatTurns.length - 1) { geminiPageIdx++; renderGeminiMessages(); }
+        });
+        document.getElementById('gemini-ask-form').addEventListener('submit', function (e) {
+          e.preventDefault();
+          submitPopupFollowup();
+        });
+
+        /* Global keyboard shortcuts */
+        document.addEventListener('keydown', function (e) {
+          var mod = e.ctrlKey || e.metaKey;
+
+          /* Escape closes popup or sidebar */
+          if (e.key === 'Escape') {
+            if (isGeminiPopupOpen()) {
+              e.preventDefault();
+              closeGeminiPopup();
+              return;
+            }
+            if (isSidebarOpen()) {
+              e.preventDefault();
+              closeSidebar();
+              return;
+            }
+          }
+
+          /* Ctrl+B or Ctrl+\ toggles sidebar */
+          if (mod && !e.altKey && (e.key.toLowerCase() === 'b' || e.key === '\\')) {
+            e.preventDefault();
+            toggleSidebar();
+            return;
+          }
+
+          /* Font size: Ctrl+= / Ctrl+- */
+          if (mod && !e.altKey && (e.key === '=' || e.key === '+')) {
+            e.preventDefault();
+            changeFontSize(1);
+            return;
+          }
+          if (mod && !e.altKey && e.key === '-') {
+            e.preventDefault();
+            changeFontSize(-1);
+            return;
+          }
+
+          /* Undo / Redo: Ctrl+Z / Ctrl+Shift+Z / Ctrl+Y */
+          if (mod && !e.altKey && e.key.toLowerCase() === 'z') {
+            var doc = getActiveDoc();
+            var uStack = undoStacks[doc.id] || [];
+            if (e.shiftKey) {
+              if (performRedo()) { e.preventDefault(); }
+            } else if (uStack.length > 0) {
+              /* Always prioritize app undo when an AI edit or structural edit is on top, or when not actively typing inside a non-empty textarea */
+              var topEntry = uStack[uStack.length - 1];
+              var activeEl = document.activeElement;
+              var inText = activeEl && activeEl.classList && activeEl.classList.contains('block-input');
+              if (topEntry.isAi || !inText || !activeEl.value) {
+                e.preventDefault();
+                performUndo();
+              }
+            }
+            return;
+          }
+          if (mod && !e.altKey && e.key.toLowerCase() === 'y') {
+            if (performRedo()) { e.preventDefault(); }
+            return;
+          }
+
+          /* Alt+N: new document */
+          if (e.altKey && !mod && e.key.toLowerCase() === 'n') {
+            e.preventDefault();
+            addDoc();
+            return;
+          }
+
+          /* Alt+T: new in-document tab */
+          if (e.altKey && !mod && e.key.toLowerCase() === 't') {
+            e.preventDefault();
+            addSubtab();
+            return;
+          }
+
+          /* Alt+1..9: switch in-document tab */
+          if (e.altKey && !mod && /^[1-9]$/.test(e.key)) {
+            var idx = parseInt(e.key, 10) - 1;
+            var curDoc = getActiveDoc();
+            if (curDoc.tabs && curDoc.tabs[idx]) {
+              e.preventDefault();
+              curDoc.activeTabId = curDoc.tabs[idx].id;
+              focusedBlockId = null;
+              saveState();
+              renderSubtabs();
+              renderEditor();
+            }
+            return;
+          }
+
+          /* Alt+[ / Alt+]: cycle documents */
+          if (e.altKey && !mod && (e.key === '[' || e.key === ']')) {
+            e.preventDefault();
+            var dIdx = state.docs.findIndex(function (d) { return d.id === state.activeDocId; });
+            var nextIdx = e.key === ']'
+              ? (dIdx + 1) % state.docs.length
+              : (dIdx - 1 + state.docs.length) % state.docs.length;
+            selectDoc(state.docs[nextIdx].id);
+          }
+        });
+      }
+
+      /* ---------- Boot ---------- */
+      document.addEventListener('DOMContentLoaded', function () {
+        captureKeyFromUrl();
+        loadState();
+        initEvents();
+        renderAll();
+        /* Wait briefly for deferred KaTeX to finish loading, then re-render math cleanly */
+        var katexTries = 0;
+        var katexTimer = setInterval(function () {
+          katexTries++;
+          if (typeof window.katex !== 'undefined') {
+            clearInterval(katexTimer);
+            renderEditor();
+          } else if (katexTries > 40) {
+            clearInterval(katexTimer);
+          }
+        }, 60);
+      });
+    })();
+  </script>
+</body>
+</html>
