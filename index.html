@@ -2443,7 +2443,8 @@
           'IMPORTANT RULES FOR EDITS:',
           '- ALWAYS remove or replace the trigger block ([' + triggerBlockId + ']) so the user\'s command line does not remain in the notes.',
           '- Prefer targeted replace/insert_after/delete ops over replace_tab whenever possible so concurrent user typing elsewhere in the document is preserved.',
-          '- For math rendering requests (e.g. "render as latex"), convert the target equation into a {"type": "math", "tex": "..."} block (or inline $...$ if part of a sentence).',
+          '- When asked to insert or render an equation/formula (e.g. "insert softmax equation", "equation for cross entropy", "render as latex"), insert ONLY the {"type": "math", "tex": "..."} block—DO NOT add any introductory text, label, heading, or explanation before or after it unless the user explicitly asks for an explanation.',
+          '- Same for tables or code: insert ONLY the requested block(s) with no filler text like "Here is..." or extra titles unless asked.',
           '- Escape all LaTeX backslashes properly for valid JSON (e.g. "\\\\frac{1}{\\\\sqrt{d_k}}", "\\\\theta", "\\\\text{...}").'
         ].join('\n');
 
