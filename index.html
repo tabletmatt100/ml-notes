@@ -1233,6 +1233,7 @@
     <div class="sidebar-footer">
       <div class="sidebar-shortcuts">
         <span class="kbd">line;</span><span>Trigger Gemini AI</span>
+        <span class="kbd">Ctrl+;</span><span>Toggle editor / popup</span>
         <span class="kbd">Ctrl+B</span><span>Toggle sidebar</span>
         <span class="kbd">Alt+N</span><span>New document</span>
         <span class="kbd">Alt+T</span><span>Insert inline tabs</span>
@@ -3536,7 +3537,108 @@
         return Boolean(ov && ov.classList.contains('open'));
       }
 
+      var lastEditorFocus = null;
+
+      function captureEditorFocus() {
+        var activeEl = document.activeElement;
+        if (!activeEl || (activeEl.closest && activeEl.closest('#gemini-ask-overlay'))) {
+          return;
+        }
+        if (activeEl.classList && activeEl.classList.contains('block-input')) {
+          var wrap = activeEl.closest('[data-block-id]');
+          if (wrap) {
+            lastEditorFocus = {
+              type: 'text',
+              blockId: wrap.getAttribute('data-block-id'),
+              start: activeEl.selectionStart,
+              end: activeEl.selectionEnd
+            };
+            return;
+          }
+        }
+        if (activeEl.hasAttribute && activeEl.hasAttribute('data-r')) {
+          var tblWrap = activeEl.closest('[data-block-id]');
+          if (tblWrap) {
+            lastEditorFocus = {
+              type: 'table',
+              blockId: tblWrap.getAttribute('data-block-id'),
+              r: Number(activeEl.getAttribute('data-r')),
+              c: Number(activeEl.getAttribute('data-c'))
+            };
+            return;
+          }
+        }
+        if (activeEl.tagName === 'TEXTAREA' && activeEl.closest && activeEl.closest('.block-code')) {
+          var codeWrap = activeEl.closest('[data-block-id]');
+          if (codeWrap) {
+            lastEditorFocus = {
+              type: 'code',
+              blockId: codeWrap.getAttribute('data-block-id'),
+              start: activeEl.selectionStart,
+              end: activeEl.selectionEnd
+            };
+            return;
+          }
+        }
+        if (focusedBlockId) {
+          lastEditorFocus = { type: 'text', blockId: focusedBlockId, start: null, end: null };
+        }
+      }
+
+      function restoreEditorFocus() {
+        var tab = getActiveTab();
+        if (lastEditorFocus && lastEditorFocus.blockId) {
+          var loc = findBlockLoc(tab, lastEditorFocus.blockId);
+          if (loc) {
+            if (lastEditorFocus.type === 'table' && loc.block.type === 'table') {
+              focusTableCell(lastEditorFocus.blockId, lastEditorFocus.r, lastEditorFocus.c);
+              return;
+            }
+            if (lastEditorFocus.type === 'text' && loc.block.type === 'text' && !loc.block.pendingAi) {
+              focusBlock(lastEditorFocus.blockId, lastEditorFocus.start !== null ? lastEditorFocus.start : 'end');
+              var ta = document.querySelector('[data-block-id="' + lastEditorFocus.blockId + '"] .block-input');
+              if (ta && lastEditorFocus.start !== null && lastEditorFocus.end !== null) {
+                try { ta.setSelectionRange(lastEditorFocus.start, lastEditorFocus.end); } catch (e) {}
+              }
+              return;
+            }
+            if (lastEditorFocus.type === 'code' && loc.block.type === 'code') {
+              focusBlock(lastEditorFocus.blockId, 'end');
+              var cta = document.querySelector('[data-block-id="' + lastEditorFocus.blockId + '"] textarea');
+              if (cta && lastEditorFocus.start !== null && lastEditorFocus.end !== null) {
+                try { cta.setSelectionRange(lastEditorFocus.start, lastEditorFocus.end); } catch (e) {}
+              }
+              return;
+            }
+          }
+        }
+        var lastText = tab.blocks[tab.blocks.length - 1];
+        if (lastText) { focusBlock(lastText.id, 'end'); }
+      }
+
+      function toggleGeminiPopupFocus() {
+        var ov = document.getElementById('gemini-ask-overlay');
+        var inp = document.getElementById('gemini-ask-input');
+        var activeEl = document.activeElement;
+        var inPopup = Boolean(activeEl && activeEl.closest && activeEl.closest('#gemini-ask-overlay'));
+
+        if (isGeminiPopupOpen() && inPopup) {
+          if (inp) { inp.blur(); }
+          restoreEditorFocus();
+        } else {
+          captureEditorFocus();
+          if (ov && !ov.classList.contains('open')) {
+            ov.classList.add('open');
+            renderGeminiMessages();
+          }
+          if (inp) {
+            setTimeout(function () { inp.focus(); }, 10);
+          }
+        }
+      }
+
       function openGeminiPopupWithAnswer(q, a) {
+        captureEditorFocus();
         geminiChatTurns.push({ q: q, a: a });
         geminiPageIdx = geminiChatTurns.length - 1;
         var ov = document.getElementById('gemini-ask-overlay');
@@ -3561,10 +3663,7 @@
         renderGeminiMessages();
         updateGeminiSizeButtons();
         if (ov) { ov.classList.remove('open'); }
-        /* Return focus to editor */
-        var tab = getActiveTab();
-        var lastText = tab.blocks[tab.blocks.length - 1];
-        if (lastText) { focusBlock(lastText.id, 'end'); }
+        restoreEditorFocus();
       }
 
       function submitPopupFollowup() {
@@ -3901,6 +4000,13 @@
               closeSidebar();
               return;
             }
+          }
+
+          /* Ctrl+; or Alt+; toggles focus between editor (where you were) and Gemini popup input */
+          if ((mod || e.altKey) && !e.shiftKey && (e.key === ';' || e.code === 'Semicolon')) {
+            e.preventDefault();
+            toggleGeminiPopupFocus();
+            return;
           }
 
           /* Ctrl+B or Ctrl+\ toggles sidebar */
