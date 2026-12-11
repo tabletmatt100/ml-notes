@@ -1228,6 +1228,22 @@
       background: transparent;
     }
 
+    .gemini-sources {
+      margin-top: 6px;
+      padding-top: 5px;
+      border-top: 1px solid var(--border-light);
+      font-size: 0.76rem;
+      color: var(--muted);
+      display: flex;
+      flex-wrap: wrap;
+      gap: 4px 10px;
+    }
+
+    .gemini-sources a {
+      color: var(--muted);
+      text-decoration: underline;
+    }
+
     .gemini-ask-form {
       display: flex;
       gap: 6px;
@@ -3579,6 +3595,10 @@
           '1. If the user is asking a QUESTION (e.g. "what is...", "why...", "how does...", "explain...", "is my formula above right?", "compare X and Y" without asking to insert/write into the doc), return action="answer".',
           '2. If the user is asking to MODIFY, FORMAT, RENDER, CLEAN UP, ADD TO, OR ORGANIZE the document (e.g. "render above as latex", "make a table of...", "clean up my notes", "put this into tabs for intuition and math", "add a tab for examples", "turn this into a numbered list", "write the formula for softmax here", "fix typos"), return action="edit".',
           '',
+          'TOOLS:',
+          '- You have Google Search and URL Context enabled. Use Google Search to verify niche ML concepts, papers, architectures, or exact equations instead of guessing, and use URL Context to read any URL the user pastes.',
+          '- Even after using search or reading a URL, your final output MUST STILL be ONLY valid JSON matching the schemas below (no markdown fences, no text outside JSON).',
+          '',
           'OUTPUT STRICT JSON ONLY (no markdown fences, no commentary outside JSON):',
           '',
           'For a QUESTION:',
@@ -3621,14 +3641,14 @@
 
         var userMsg = fullContext + '\n\n=== TRIGGER ===\nTrigger Block ID: ' + triggerBlockId + '\nUser Prompt: ' + promptText;
 
-        callGeminiGenerate(GEMINI_MODEL_PRIMARY, apiKey, sysPrompt, [{ role: 'user', parts: [{ text: userMsg }] }], 1, true)
+        callGeminiGenerate(GEMINI_MODEL_PRIMARY, apiKey, sysPrompt, [{ role: 'user', parts: [{ text: userMsg }] }], 1, { useTools: true, jsonMode: true })
           .then(function (res) {
             var parsed = parseJsonFromGemini(res.text);
             if (!parsed || !parsed.action) {
               /* Fallback: treat plain text as an answer */
               parsed = { action: 'answer', answer: res.text };
             }
-            handleAiResult(docId, tabId, triggerBlockId, reqId, reqStartTime, promptText, parsed);
+            handleAiResult(docId, tabId, triggerBlockId, reqId, reqStartTime, promptText, parsed, res.sources || []);
           })
           .catch(function (err) {
             var msg = (err && err.message) ? err.message : 'Request failed';
@@ -3787,7 +3807,7 @@
         }).filter(Boolean);
       }
 
-      function handleAiResult(docId, tabId, triggerBlockId, reqId, reqStartTime, promptText, parsed) {
+      function handleAiResult(docId, tabId, triggerBlockId, reqId, reqStartTime, promptText, parsed, sources) {
         var doc = getDocById(docId);
         if (!doc) { return; }
         var tab = doc.tabs.find(function (t) { return t.id === tabId; });
@@ -3808,7 +3828,7 @@
             }
           }
           showStatus('', false);
-          openGeminiPopupWithAnswer(promptText, parsed.answer || '');
+          openGeminiPopupWithAnswer(promptText, parsed.answer || '', sources || []);
           return;
         }
 
@@ -4073,20 +4093,60 @@
         return null;
       }
 
-      function callGeminiGenerate(modelName, apiKey, systemText, contents, attempt, jsonMode) {
+      function extractGroundingSources(candidate) {
+        var out = [];
+        var seen = {};
+        if (!candidate) { return out; }
+        var gm = candidate.groundingMetadata;
+        if (gm && Array.isArray(gm.groundingChunks)) {
+          gm.groundingChunks.forEach(function (ch) {
+            var web = ch && ch.web;
+            if (web && web.uri && !seen[web.uri]) {
+              seen[web.uri] = true;
+              out.push({ uri: web.uri, title: web.title || web.uri });
+            }
+          });
+        }
+        var ucm = candidate.urlContextMetadata;
+        if (ucm && Array.isArray(ucm.urlMetadata)) {
+          ucm.urlMetadata.forEach(function (u) {
+            var uri = u && u.retrievedUrl;
+            if (uri && !seen[uri]) {
+              seen[uri] = true;
+              out.push({ uri: uri, title: uri.replace(/^https?:\/\//, '').slice(0, 42) });
+            }
+          });
+        }
+        return out.slice(0, 4);
+      }
+
+      function callGeminiGenerate(modelName, apiKey, systemText, contents, attempt, opts) {
+        var options = typeof opts === 'boolean' ? { jsonMode: opts, useTools: false } : (opts || {});
+        var useTools = Boolean(options.useTools);
+        var toolLevel = options.toolLevel || (useTools ? 'both' : 'none');
+        var jsonMode = Boolean(options.jsonMode);
+
         var url = 'https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(modelName) + ':generateContent?key=' + encodeURIComponent(apiKey);
         var genCfg = { temperature: 0.25 };
-        if (jsonMode) {
+        /* Gemini REST API does not allow responseMimeType=application/json together with search/url tools */
+        if (jsonMode && toolLevel === 'none') {
           genCfg.responseMimeType = 'application/json';
         }
+        var bodyObj = {
+          systemInstruction: { parts: [{ text: systemText }] },
+          contents: contents,
+          generationConfig: genCfg
+        };
+        if (toolLevel === 'both') {
+          bodyObj.tools = [{ google_search: {} }, { url_context: {} }];
+        } else if (toolLevel === 'search') {
+          bodyObj.tools = [{ google_search: {} }];
+        }
+
         return fetch(url, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            systemInstruction: { parts: [{ text: systemText }] },
-            contents: contents,
-            generationConfig: genCfg
-          })
+          body: JSON.stringify(bodyObj)
         }).then(function (res) {
           return res.json().catch(function () { return {}; }).then(function (data) {
             if (!res.ok) {
@@ -4096,20 +4156,39 @@
               err.status = status;
               throw err;
             }
-            var parts = (data && data.candidates && data.candidates[0] && data.candidates[0].content && data.candidates[0].content.parts) || [];
+            var cand = data && data.candidates && data.candidates[0];
+            var parts = (cand && cand.content && cand.content.parts) || [];
             var textOut = parts.map(function (p) { return p.text || ''; }).join('').trim();
             if (!textOut) { throw new Error('Empty response from ' + modelName); }
-            return { text: textOut, model: modelName };
+            return { text: textOut, model: modelName, sources: extractGroundingSources(cand) };
           });
         }).catch(function (err) {
           var tries = attempt || 1;
+          var msg = (err && err.message) || '';
+          /* Graceful fallback if a model rejects url_context or tools with HTTP 400 */
+          if (err.status === 400 && toolLevel !== 'none' && /tool|url_context|google_search|search|unsupported|not supported|invalid/i.test(msg)) {
+            var nextLevel = toolLevel === 'both' ? 'search' : 'none';
+            return callGeminiGenerate(modelName, apiKey, systemText, contents, 1, {
+              useTools: nextLevel !== 'none',
+              toolLevel: nextLevel,
+              jsonMode: jsonMode
+            });
+          }
           if ((err.status === 503 || err.status === 429) && tries < 2) {
             return new Promise(function (resolve) { setTimeout(resolve, 900); }).then(function () {
-              return callGeminiGenerate(modelName, apiKey, systemText, contents, tries + 1, jsonMode);
+              return callGeminiGenerate(modelName, apiKey, systemText, contents, tries + 1, {
+                useTools: useTools,
+                toolLevel: toolLevel,
+                jsonMode: jsonMode
+              });
             });
           }
           if ((err.status === 503 || err.status === 429 || err.status === 404) && modelName === GEMINI_MODEL_PRIMARY) {
-            return callGeminiGenerate(GEMINI_MODEL_FALLBACK, apiKey, systemText, contents, 1, jsonMode);
+            return callGeminiGenerate(GEMINI_MODEL_FALLBACK, apiKey, systemText, contents, 1, {
+              useTools: useTools,
+              toolLevel: toolLevel,
+              jsonMode: jsonMode
+            });
           }
           throw err;
         });
@@ -4221,13 +4300,21 @@
         var inlineActionsHtml = geminiChatTurns.length === 1
           ? getGeminiWindowActionsHtml('gemini-inline-close')
           : '';
+        var sourcesHtml = '';
+        if (Array.isArray(turn.sources) && turn.sources.length > 0) {
+          sourcesHtml = '<div class="gemini-sources"><span>Sources:</span>' +
+            turn.sources.map(function (s) {
+              return '<a href="' + escapeHtml(s.uri) + '" target="_blank" rel="noopener noreferrer">' + escapeHtml(s.title) + '</a>';
+            }).join('') +
+          '</div>';
+        }
         box.innerHTML =
           '<div class="gemini-msg gemini-msg-user' + (geminiChatTurns.length === 1 ? ' has-inline-close' : '') + '">' +
             '<div class="gemini-msg-body">' + qHtml + '</div>' +
             inlineActionsHtml +
           '</div>' +
           '<div class="gemini-msg gemini-msg-model">' +
-            '<div class="gemini-msg-body">' + aHtml + '</div>' +
+            '<div class="gemini-msg-body">' + aHtml + sourcesHtml + '</div>' +
           '</div>';
         updateGeminiSizeButtons();
         renderMathIn(box);
@@ -4339,9 +4426,9 @@
         }
       }
 
-      function openGeminiPopupWithAnswer(q, a) {
+      function openGeminiPopupWithAnswer(q, a, sources) {
         captureEditorFocus();
-        geminiChatTurns.push({ q: q, a: a });
+        geminiChatTurns.push({ q: q, a: a, sources: sources || [] });
         geminiPageIdx = geminiChatTurns.length - 1;
         var ov = document.getElementById('gemini-ask-overlay');
         if (ov) { ov.classList.add('open'); }
@@ -4399,6 +4486,7 @@
         var tab = getActiveTab(doc);
         var sysPrompt =
           'You are a concise, direct ML & math tutor helping the user with their notes. ' +
+          'You have Google Search and URL Context enabled—use Google Search to verify unfamiliar papers, architectures, or exact equations instead of guessing, and read any URL the user shares. ' +
           'Answer directly in plain English with concrete numbers when helpful. Use $...$ or $$...$$ for LaTeX math. ' +
           'Keep answers compact and easy to scan on an E-ink screen.\n\n' +
           serializeTabForAi(doc, tab);
@@ -4413,10 +4501,10 @@
         }
         contents.push({ role: 'user', parts: [{ text: q }] });
 
-        callGeminiGenerate(GEMINI_MODEL_PRIMARY, apiKey, sysPrompt, contents, 1, false)
+        callGeminiGenerate(GEMINI_MODEL_PRIMARY, apiKey, sysPrompt, contents, 1, { useTools: true, jsonMode: false })
           .then(function (res) {
             if (geminiChatTurns[pendingIdx]) {
-              geminiChatTurns[pendingIdx] = { q: q, a: res.text };
+              geminiChatTurns[pendingIdx] = { q: q, a: res.text, sources: res.sources || [] };
             }
           })
           .catch(function (err) {
