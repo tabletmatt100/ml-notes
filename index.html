@@ -3883,16 +3883,11 @@
 
           function cancelPendingBlock() {
             if (block.pendingAi) { cancelledAiReqs[block.pendingAi] = true; }
-            var doc = getActiveDoc();
-            var curTab = getActiveTab(doc);
-            var loc = findBlockLoc(curTab, block.id);
-            if (!loc) { return; }
-            loc.list.splice(loc.index, 1);
-            if (loc.list.length === 0) {
-              loc.list.push({ id: uid('b'), type: 'text', text: '', createdAt: Date.now() });
-            }
+            delete block.pendingAi;
+            delete block.pendingBackend;
+            delete block.pendingStatus;
             saveState();
-            renderEditor({ blockId: loc.list[Math.max(0, loc.index - 1)].id, caret: 'end' });
+            renderEditor({ blockId: block.id, caret: 'end' });
           }
 
           cancelBtn.addEventListener('click', function (e) {
