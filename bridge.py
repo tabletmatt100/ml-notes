@@ -20,15 +20,16 @@ import subprocess
 import sys
 import threading
 import time
-from collections import OrderedDict
+from collections import OrderedDict, deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import unquote, urlparse
 
 APP_DIR = Path(__file__).resolve().parent
 DEFAULT_AGY_MODEL = "gemini-4-hydrogen-low"
-MAX_WARM_CONVS = 4
-CONV_IDLE_TTL_SEC = 600.0
+MAX_WARM_CONVS = 1
+CONV_IDLE_TTL_SEC = 300.0
+REAP_INTERVAL_SEC = 30.0
 
 
 def extract_tool_detail(tool_info: dict | None) -> str:
@@ -85,6 +86,32 @@ class AgyWorker:
             text=True,
             bufsize=1,
         )
+        self._stderr_lines: deque[str] = deque(maxlen=64)
+        self._stderr_lock = threading.Lock()
+        self._stderr_thread = threading.Thread(target=self._drain_stderr, daemon=True)
+        self._stderr_thread.start()
+
+    def _drain_stderr(self) -> None:
+        err = self.proc.stderr
+        if err is None:
+            return
+        try:
+            for line in err:
+                text = line.rstrip()
+                if text:
+                    with self._stderr_lock:
+                        self._stderr_lines.append(text[:500])
+        except Exception:
+            pass
+        finally:
+            try:
+                err.close()
+            except Exception:
+                pass
+
+    def get_stderr(self) -> str:
+        with self._stderr_lock:
+            return "\n".join(self._stderr_lines).strip()
 
     def is_alive(self) -> bool:
         return not self._closed and self.proc.poll() is None
@@ -165,11 +192,9 @@ class AgyWorker:
             if not got_result or result_error:
                 err_out = result_error
                 self.close()
-                if not err_out and self.proc.stderr:
-                    try:
-                        err_out = self.proc.stderr.read().strip()
-                    except Exception:
-                        pass
+                if not err_out:
+                    self._stderr_thread.join(timeout=0.5)
+                    err_out = self.get_stderr()
                 raise RuntimeError(err_out or "agy process exited unexpectedly")
 
             text = final_response or "".join(fallback_chunks).strip()
@@ -186,7 +211,7 @@ class AgyWorker:
         try:
             if self.proc.stdin:
                 self.proc.stdin.close()
-        except OSError:
+        except Exception:
             pass
         if self.proc.poll() is None:
             try:
@@ -195,8 +220,14 @@ class AgyWorker:
             except Exception:
                 try:
                     self.proc.kill()
+                    self.proc.wait(timeout=2)
                 except Exception:
                     pass
+        try:
+            if self.proc.stdout:
+                self.proc.stdout.close()
+        except Exception:
+            pass
 
 
 class AgyPool:
@@ -210,10 +241,24 @@ class AgyPool:
         self._warming = False
         self._conv_workers: OrderedDict[str, AgyWorker] = OrderedDict()
         self._shutting_down = False
+        self._stop_event = threading.Event()
+        threading.Thread(target=self._reaper_loop, daemon=True).start()
         self.ensure_warm_idle()
+
+    def _reaper_loop(self) -> None:
+        while not self._stop_event.wait(REAP_INTERVAL_SEC):
+            with self._lock:
+                if self._shutting_down:
+                    return
+                self._reap_expired_locked()
 
     def _reap_expired_locked(self) -> None:
         now = time.monotonic()
+        if self._idle_worker and not self._idle_worker.is_alive():
+            dead_idle = self._idle_worker
+            self._idle_worker = None
+            threading.Thread(target=dead_idle.close, daemon=True).start()
+
         dead_keys = [
             cid for cid, w in self._conv_workers.items()
             if not w.is_alive() or (now - w.last_used) > CONV_IDLE_TTL_SEC
@@ -224,13 +269,18 @@ class AgyPool:
                 threading.Thread(target=w.close, daemon=True).start()
 
     def ensure_warm_idle(self) -> None:
+        dead_idle: AgyWorker | None = None
         with self._lock:
             if self._shutting_down or self._warming:
                 return
             if self._idle_worker and self._idle_worker.is_alive():
                 return
+            dead_idle = self._idle_worker
             self._idle_worker = None
             self._warming = True
+
+        if dead_idle:
+            threading.Thread(target=dead_idle.close, daemon=True).start()
 
         def _spawn() -> None:
             worker: AgyWorker | None = None
@@ -268,41 +318,45 @@ class AgyPool:
                 worker = self._idle_worker
                 self._idle_worker = None
 
-        if not conv_id and chosen_model == self.default_model:
-            self.ensure_warm_idle()
-
         if worker is None:
             worker = AgyWorker(self.cwd, chosen_model, resume_conv_id=conv_id)
 
         try:
-            result = worker.send_turn(prompt, emit=emit)
-        except Exception:
-            worker.close()
-            if used_warm_conv and conv_id:
-                # Retry once with a fresh --resume worker if the cached one broke
-                retry_worker = AgyWorker(self.cwd, chosen_model, resume_conv_id=conv_id)
-                result = retry_worker.send_turn(prompt, emit=emit)
-                worker = retry_worker
-            else:
-                raise
-
-        res_cid = result.get("conversation_id") or conv_id
-        if res_cid and worker.is_alive():
-            with self._lock:
-                if self._shutting_down:
-                    worker.close()
+            try:
+                result = worker.send_turn(prompt, emit=emit)
+            except Exception:
+                worker.close()
+                if used_warm_conv and conv_id:
+                    # Retry once with a fresh --resume worker if the cached one broke
+                    retry_worker = AgyWorker(self.cwd, chosen_model, resume_conv_id=conv_id)
+                    try:
+                        result = retry_worker.send_turn(prompt, emit=emit)
+                    except Exception:
+                        retry_worker.close()
+                        raise
+                    worker = retry_worker
                 else:
-                    old = self._conv_workers.pop(res_cid, None)
-                    if old and old is not worker:
-                        threading.Thread(target=old.close, daemon=True).start()
-                    self._conv_workers[res_cid] = worker
-                    while len(self._conv_workers) > MAX_WARM_CONVS:
-                        _, evicted = self._conv_workers.popitem(last=False)
-                        threading.Thread(target=evicted.close, daemon=True).start()
-        else:
-            worker.close()
+                    raise
 
-        return result
+            res_cid = result.get("conversation_id") or conv_id
+            if res_cid and worker.is_alive():
+                with self._lock:
+                    if self._shutting_down:
+                        worker.close()
+                    else:
+                        old = self._conv_workers.pop(res_cid, None)
+                        if old and old is not worker:
+                            threading.Thread(target=old.close, daemon=True).start()
+                        self._conv_workers[res_cid] = worker
+                        while len(self._conv_workers) > MAX_WARM_CONVS:
+                            _, evicted = self._conv_workers.popitem(last=False)
+                            threading.Thread(target=evicted.close, daemon=True).start()
+            else:
+                worker.close()
+
+            return result
+        finally:
+            self.ensure_warm_idle()
 
     def stats(self) -> dict:
         with self._lock:
@@ -313,6 +367,7 @@ class AgyPool:
             }
 
     def shutdown(self) -> None:
+        self._stop_event.set()
         with self._lock:
             self._shutting_down = True
             workers = list(self._conv_workers.values())
