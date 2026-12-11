@@ -1839,7 +1839,85 @@
         } catch (e) {}
         if (!skipGistSchedule) {
           scheduleGistPush();
+          scheduleAutoTitle();
         }
+      }
+
+      /* ---------- Auto-Title Untitled Docs via Gemini ---------- */
+      var autoTitleTimer = null;
+      var autoTitleAttempted = {}; /* docId -> true */
+
+      function isUntitledDocTitle(title) {
+        var t = String(title || '').trim();
+        return !t || /^untitled(\s+\d+|\s+note)?$/i.test(t);
+      }
+
+      function getDocPlainSnippet(doc) {
+        if (!doc || !Array.isArray(doc.tabs)) { return ''; }
+        var parts = [];
+        doc.tabs.forEach(function (t) {
+          (t.blocks || []).forEach(function (b) {
+            if (b.type === 'text' && b.text && !b.pendingAi) { parts.push(b.text.trim()); }
+            else if (b.type === 'math' && b.tex) { parts.push(b.tex.trim()); }
+            else if (b.type === 'code' && b.code) { parts.push(b.code.trim()); }
+            else if (b.type === 'table' && Array.isArray(b.headers)) { parts.push(b.headers.join(' ')); }
+            else if (b.type === 'details' && b.summary) { parts.push(b.summary); }
+          });
+        });
+        return parts.join('\n').trim();
+      }
+
+      function scheduleAutoTitle() {
+        var doc = getActiveDoc();
+        if (!doc || !isUntitledDocTitle(doc.title)) { return; }
+        if (autoTitleAttempted[doc.id]) { return; }
+        if (!getGeminiApiKey()) { return; }
+        var snippet = getDocPlainSnippet(doc);
+        if (snippet.length < 40) { return; }
+
+        if (autoTitleTimer) { clearTimeout(autoTitleTimer); }
+        var targetDocId = doc.id;
+        autoTitleTimer = setTimeout(function () {
+          autoTitleTimer = null;
+          var d = getDocById(targetDocId);
+          if (!d || !isUntitledDocTitle(d.title) || autoTitleAttempted[d.id]) { return; }
+          var apiKey = getGeminiApiKey();
+          if (!apiKey) { return; }
+          var text = getDocPlainSnippet(d);
+          if (text.length < 40) { return; }
+          autoTitleAttempted[d.id] = true;
+
+          var sys = 'Return ONLY a concise 1 to 2 word title (3 words max) for these ML learning notes, like "Funnel Transformer", "GRPO", "Attention", or "LoRA". No quotes, no trailing punctuation, no markdown, no explanation.';
+          callGeminiGenerate(
+            GEMINI_MODEL_PRIMARY,
+            apiKey,
+            sys,
+            [{ role: 'user', parts: [{ text: text.slice(0, 1200) }] }],
+            1,
+            { useTools: false, jsonMode: false }
+          ).then(function (res) {
+            var curDoc = getDocById(targetDocId);
+            if (!curDoc || !isUntitledDocTitle(curDoc.title)) { return; }
+            var clean = String(res.text || '')
+              .replace(/^["'`#*\s]+|["'`.,:;!?\s]+$/g, '')
+              .replace(/\n[\s\S]*/g, '')
+              .trim()
+              .slice(0, 36);
+            if (!clean) { return; }
+            curDoc.title = clean;
+            saveState();
+            renderSidebar();
+            if (curDoc.id === state.activeDocId) {
+              var titleInp = document.getElementById('doc-title-input');
+              if (titleInp && document.activeElement !== titleInp) {
+                titleInp.value = clean;
+              }
+            }
+          }).catch(function () {
+            /* Allow retry later if API call transiently failed */
+            delete autoTitleAttempted[targetDocId];
+          });
+        }, 2200);
       }
 
       function cleanStateForSync(st) {
@@ -5414,6 +5492,22 @@
           });
       }
 
+      function focusEditorBottom() {
+        var tab = getActiveTab();
+        if (!tab || !Array.isArray(tab.blocks) || tab.blocks.length === 0) { return; }
+        var last = tab.blocks[tab.blocks.length - 1];
+        if (!last || last.type !== 'text' || last.pendingAi) {
+          last = { id: uid('b'), type: 'text', text: '', createdAt: Date.now() };
+          tab.blocks.push(last);
+          renderEditor();
+        }
+        focusBlock(last.id, 'end');
+        var lastEl = document.querySelector('[data-block-id="' + last.id + '"]');
+        if (lastEl && lastEl.scrollIntoView) {
+          try { lastEl.scrollIntoView({ block: 'nearest' }); } catch (e) {}
+        }
+      }
+
       /* ---------- Document & Subtab Management ---------- */
       function selectDoc(docId) {
         if (!getDocById(docId)) { return; }
@@ -5421,10 +5515,7 @@
         focusedBlockId = null;
         saveState();
         renderAll();
-        var tab = getActiveTab();
-        if (tab.blocks.length > 0) {
-          focusBlock(tab.blocks[tab.blocks.length - 1].id, 'end');
-        }
+        focusEditorBottom();
       }
 
       function addDoc() {
@@ -5934,14 +6025,15 @@
         initEvents();
         initEinkCaret();
         renderAll();
+        focusEditorBottom();
         syncNotesWithGist(true);
-        /* Wait briefly for deferred KaTeX to finish loading, then re-render math cleanly */
+        /* Wait briefly for deferred KaTeX to finish loading, then re-render math without losing focus */
         var katexTries = 0;
         var katexTimer = setInterval(function () {
           katexTries++;
           if (typeof window.katex !== 'undefined') {
             clearInterval(katexTimer);
-            renderEditor();
+            rerenderPreservingFocus();
           } else if (katexTries > 40) {
             clearInterval(katexTimer);
           }
