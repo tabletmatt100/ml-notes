@@ -217,6 +217,23 @@ function loadState() {
 var gistPushTimer = null;
 var gistSyncInFlight = false;
 var gistLastSyncLabel = '';
+var gistBackoffUntil = 0;
+var lastPushedJson = '';
+
+function parseGitHubError(res) {
+  return res.json().catch(function () { return {}; }).then(function (data) {
+    var msg = (data && data.message) ? String(data.message).trim() : '';
+    if (res.status === 403 || res.status === 429) {
+      var retrySec = parseInt(res.headers.get('Retry-After') || '0', 10);
+      var waitSec = (retrySec > 0 && retrySec <= 600) ? retrySec : 60;
+      gistBackoffUntil = Date.now() + waitSec * 1000;
+      if (/secondary rate limit|rate limit/i.test(msg)) {
+        return new Error('GitHub rate limit (paused ' + waitSec + 's)');
+      }
+    }
+    return new Error('GitHub ' + res.status + (msg ? (': ' + msg.slice(0, 72)) : ''));
+  });
+}
 
 function saveState(skipGistSchedule) {
   if (!skipGistSchedule) {
@@ -355,26 +372,35 @@ function updateSyncButtonLabel(overrideText) {
 function scheduleGistPush() {
   if (!getGistToken()) { return; }
   if (gistPushTimer) { clearTimeout(gistPushTimer); }
+  var delay = Math.max(12000, gistBackoffUntil - Date.now());
   gistPushTimer = setTimeout(function () {
     gistPushTimer = null;
     pushNotesToGist(false);
-  }, 1800);
+  }, delay);
 }
 
 function pushNotesToGist(showToast) {
   var tok = getGistToken();
   if (!tok) { return Promise.resolve(false); }
   if (gistSyncInFlight) { return Promise.resolve(false); }
-  gistSyncInFlight = true;
-  updateSyncButtonLabel('Syncing...');
+  if (!showToast && Date.now() < gistBackoffUntil) {
+    scheduleGistPush();
+    return Promise.resolve(false);
+  }
   var payload = cleanStateForSync(state);
   if (!payload.updatedAt || payload.updatedAt === '1970-01-01T00:00:00.000Z') {
     payload.updatedAt = new Date().toISOString();
     state.updatedAt = payload.updatedAt;
     try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); } catch (e) {}
   }
+  var contentStr = JSON.stringify(payload, null, 2);
+  if (!showToast && contentStr === lastPushedJson) {
+    return Promise.resolve(true);
+  }
+  gistSyncInFlight = true;
+  updateSyncButtonLabel('Syncing...');
   var filesObj = {};
-  filesObj[GIST_NOTES_FILE] = { content: JSON.stringify(payload, null, 2) };
+  filesObj[GIST_NOTES_FILE] = { content: contentStr };
   return fetch('https://api.github.com/gists/' + GIST_ID, {
     method: 'PATCH',
     headers: {
@@ -384,13 +410,17 @@ function pushNotesToGist(showToast) {
     },
     body: JSON.stringify({ files: filesObj })
   }).then(function (res) {
-    if (!res.ok) { throw new Error('GitHub HTTP ' + res.status); }
+    if (!res.ok) {
+      return parseGitHubError(res).then(function (e) { throw e; });
+    }
+    lastPushedJson = contentStr;
+    gistBackoffUntil = 0;
     var t = new Date();
     gistLastSyncLabel = t.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
     if (showToast) { showStatus('Synced notes to GitHub', false, 2600); }
     return true;
   }).catch(function (err) {
-    if (showToast) { showStatus('Sync error: ' + (err.message || 'failed'), false, 4000); }
+    if (showToast) { showStatus('Sync error: ' + (err.message || 'failed'), false, 4500); }
     return false;
   }).then(function (ok) {
     gistSyncInFlight = false;
@@ -415,7 +445,9 @@ function pullNotesFromGist(showToast) {
     },
     cache: 'no-store'
   }).then(function (res) {
-    if (!res.ok) { throw new Error('GitHub HTTP ' + res.status); }
+    if (!res.ok) {
+      return parseGitHubError(res).then(function (e) { throw e; });
+    }
     return res.json();
   }).then(function (gist) {
     var fileEntry = gist && gist.files && gist.files[GIST_NOTES_FILE];
@@ -460,7 +492,9 @@ function syncNotesWithGist(showToast) {
     },
     cache: 'no-store'
   }).then(function (res) {
-    if (!res.ok) { throw new Error('GitHub HTTP ' + res.status); }
+    if (!res.ok) {
+      return parseGitHubError(res).then(function (e) { throw e; });
+    }
     return res.json();
   }).then(function (gist) {
     var fileEntry = gist && gist.files && gist.files[GIST_NOTES_FILE];
