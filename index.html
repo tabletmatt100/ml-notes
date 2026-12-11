@@ -2499,6 +2499,36 @@
       }
 
       /* ---------- Rendering: Sidebar, Subtabs, Editor ---------- */
+      function extractUrlsAsSources(text) {
+        if (!text || typeof text !== 'string') { return []; }
+        var found = [];
+        var seen = {};
+        function pushUrl(url, title) {
+          var clean = String(url || '').trim().replace(/[),.;:!?\]>]+$/, '');
+          if (!/^https?:\/\/[^\s<>"]+$/i.test(clean)) { return; }
+          if (/^https?:\/\/(?:localhost|127\.0\.0\.1)\b/i.test(clean)) { return; }
+          if (/vertexaisearch\.cloud\.google\.com\/grounding-api-redirect\//i.test(clean)) { return; }
+          if (seen[clean]) { return; }
+          seen[clean] = true;
+          var label = String(title || '').trim();
+          if (!label || /^https?:\/\//i.test(label)) {
+            label = clean.replace(/^https?:\/\/(?:www\.)?/i, '').slice(0, 48);
+          }
+          found.push({ title: label, url: clean, summary: '' });
+        }
+        /* First capture markdown links [Title](https://...) */
+        text.replace(/\[([^\]]{1,100})\]\((https?:\/\/[^\s)]+)\)/g, function (_, title, url) {
+          pushUrl(url, title);
+          return '';
+        });
+        /* Then capture any bare URLs */
+        text.replace(/\bhttps?:\/\/[^\s<>")\]]+/g, function (url) {
+          pushUrl(url, '');
+          return '';
+        });
+        return found;
+      }
+
       function addSourcesToDoc(doc, incoming) {
         if (!doc || !Array.isArray(incoming) || incoming.length === 0) { return 0; }
         if (!Array.isArray(doc.sources)) { doc.sources = []; }
@@ -3882,7 +3912,8 @@
                 contents.push({ role: 'model', parts: [{ text: t.a }] });
               }
             }
-            contents.push({ role: 'user', parts: [{ text: q }] });
+            var srcPrefix = formatAttachedSourcesForPrompt(doc);
+            contents.push({ role: 'user', parts: [{ text: srcPrefix ? (srcPrefix + '\n\n' + q) : q }] });
             reqP = callGeminiGenerate(GEMINI_MODEL_PRIMARY, apiKey, popupSys, contents, 1, { useTools: true, jsonMode: true });
           }
 
@@ -3894,13 +3925,28 @@
                 block.turns[pendingIdx] = { q: q, a: '**Edited:** ' + editSummary + ' *(Ctrl+Z to undo)*', sources: res.sources || [] };
               }
             } else {
-              if (parsed && Array.isArray(parsed.save_sources) && parsed.save_sources.length > 0) {
-                addSourcesToDoc(doc, parsed.save_sources);
-                renderDocSources();
+              var ansText = (parsed && typeof parsed.answer === 'string')
+                ? parsed.answer
+                : (parsed && parsed.action === 'save_sources'
+                    ? ('Saved to Doc Sources: ' + (parsed.summary || 'reference source(s)'))
+                    : res.text);
+              var toSave = (parsed && Array.isArray(parsed.save_sources)) ? parsed.save_sources.slice() : [];
+              if (useAgy) {
+                extractUrlsAsSources(ansText).forEach(function (u) { toSave.push(u); });
               }
-              var ansText = (parsed && typeof parsed.answer === 'string') ? parsed.answer : res.text;
+              if (toSave.length > 0) {
+                var addedCnt = addSourcesToDoc(doc, toSave);
+                renderDocSources();
+                if (addedCnt > 0) { showStatus('Saved ' + addedCnt + ' source(s) to doc', false, 3000); }
+              }
+              var turnSources = (res.sources || []).slice();
+              toSave.forEach(function (s) {
+                if (s && s.url && !turnSources.some(function (d) { return d.uri === s.url; })) {
+                  turnSources.push({ uri: s.url, title: s.title || s.url });
+                }
+              });
               if (block.turns[pendingIdx]) {
-                block.turns[pendingIdx] = { q: q, a: ansText, sources: res.sources || [] };
+                block.turns[pendingIdx] = { q: q, a: ansText, sources: turnSources };
               }
             }
             saveState();
@@ -4707,25 +4753,38 @@
             var preview = String(b.html || '').replace(/\s+/g, ' ').slice(0, 180);
             out.push(pad + '[' + b.id + '] (html widget "' + (b.title || '') + '"): ' + preview);
           } else if (b.type === 'qa') {
-            var qaSummary = (b.turns || []).map(function (t) { return 'Q: ' + t.q + ' | A: ' + String(t.a || '').slice(0, 240); }).join(' ; ');
+            var qaSummary = (b.turns || []).map(function (t) {
+              var s = 'Q: ' + t.q + ' | A: ' + String(t.a || '').slice(0, 400);
+              if (Array.isArray(t.sources) && t.sources.length > 0) {
+                s += ' [URLs: ' + t.sources.map(function (src) { return src.uri || src.url || ''; }).filter(Boolean).join(', ') + ']';
+              }
+              return s;
+            }).join(' ; ');
             out.push(pad + '[' + b.id + '] (inline AI Q&A widget): ' + qaSummary);
           }
         });
         return out;
       }
 
+      function formatAttachedSourcesForPrompt(doc) {
+        if (!doc || !Array.isArray(doc.sources) || doc.sources.length === 0) { return ''; }
+        var lines = ['=== ATTACHED REFERENCE SOURCES (use urlContext to read these URLs when helpful) ==='];
+        doc.sources.forEach(function (s, i) {
+          var entry = (i + 1) + '. ' + (s.title || 'Source');
+          if (s.url) { entry += ' — ' + s.url; }
+          if (s.summary) { entry += '\n   Key facts: ' + s.summary; }
+          lines.push(entry);
+        });
+        return lines.join('\n');
+      }
+
       function serializeTabForAi(doc, tab) {
         var lines = [];
         lines.push('Document Title: ' + (doc.title || 'Untitled'));
-        if (Array.isArray(doc.sources) && doc.sources.length > 0) {
+        var srcBlock = formatAttachedSourcesForPrompt(doc);
+        if (srcBlock) {
           lines.push('');
-          lines.push('=== ATTACHED REFERENCE SOURCES (use urlContext to read these URLs when helpful) ===');
-          doc.sources.forEach(function (s, i) {
-            var entry = (i + 1) + '. ' + (s.title || 'Source');
-            if (s.url) { entry += ' — ' + s.url; }
-            if (s.summary) { entry += '\n   Key facts: ' + s.summary; }
-            lines.push(entry);
-          });
+          lines.push(srcBlock);
         }
         lines.push('');
         lines.push('=== DOCUMENT BLOCKS ===');
@@ -5165,8 +5224,12 @@
 
         /* Persist any reference sources agy discovered for this document */
         var savedSourceCount = 0;
-        if (Array.isArray(parsed.save_sources) && parsed.save_sources.length > 0) {
-          savedSourceCount = addSourcesToDoc(doc, parsed.save_sources);
+        var incomingSources = Array.isArray(parsed.save_sources) ? parsed.save_sources.slice() : [];
+        if (backend === 'agy' && typeof parsed.answer === 'string') {
+          extractUrlsAsSources(parsed.answer).forEach(function (u) { incomingSources.push(u); });
+        }
+        if (incomingSources.length > 0) {
+          savedSourceCount = addSourcesToDoc(doc, incomingSources);
           renderDocSources();
         }
 
@@ -5191,13 +5254,11 @@
 
         if (parsed.action === 'answer') {
           var displaySources = (sources || []).slice();
-          if (Array.isArray(parsed.save_sources)) {
-            parsed.save_sources.forEach(function (s) {
-              if (s && s.url && !displaySources.some(function (d) { return d.uri === s.url; })) {
-                displaySources.push({ uri: s.url, title: s.title || s.url });
-              }
-            });
-          }
+          incomingSources.forEach(function (s) {
+            if (s && s.url && !displaySources.some(function (d) { return d.uri === s.url; })) {
+              displaySources.push({ uri: s.url, title: s.title || s.url });
+            }
+          });
 
           if (state.inlineAnswers && tab) {
             /* Insert the interactive Q&A popup widget inline in place of the trigger line (undoable) */
@@ -5892,7 +5953,7 @@
           '',
           'TOOLS & RULES:',
           isAgy
-            ? '- Use tools SPARINGLY—only call search_web if genuinely unsure about a niche paper or exact formula. Do NOT create or edit files on disk. Optionally include "save_sources": [{"title": "...", "url": "...", "summary": "..."}].'
+            ? '- Use tools SPARINGLY—only call search_web if genuinely unsure about a niche paper or exact formula. Do NOT create or edit files on disk.\n- IMPORTANT: Whenever you look up a paper, article, or URL via search_web (or cite a direct paper URL like https://arxiv.org/abs/...), ALWAYS include "save_sources": [{"title": "Short title", "url": "https://...", "summary": "Compact key facts/formulas"}] in your JSON response so fast Gemini (;) can reference and read it later via urlContext.'
             : '- You have URL Context enabled—read any URL in the prompt or ATTACHED REFERENCE SOURCES when helpful.',
           '- Output STRICT JSON ONLY (no markdown fences, no commentary outside JSON). Escape LaTeX backslashes properly for JSON (e.g. "\\\\frac{1}{\\\\sqrt{d_k}}").',
           '',
@@ -6111,7 +6172,8 @@
               contents.push({ role: 'model', parts: [{ text: t.a }] });
             }
           }
-          contents.push({ role: 'user', parts: [{ text: q }] });
+          var popupSrcPrefix = formatAttachedSourcesForPrompt(doc);
+          contents.push({ role: 'user', parts: [{ text: popupSrcPrefix ? (popupSrcPrefix + '\n\n' + q) : q }] });
           followupPromise = callGeminiGenerate(GEMINI_MODEL_PRIMARY, apiKey, popupSys, contents, 1, { useTools: true, jsonMode: true });
         }
 
@@ -6133,14 +6195,29 @@
                 turns: clone(geminiChatTurns)
               };
             } else {
-              if (parsed && Array.isArray(parsed.save_sources) && parsed.save_sources.length > 0) {
-                addSourcesToDoc(doc, parsed.save_sources);
+              var ansText = (parsed && typeof parsed.answer === 'string')
+                ? parsed.answer
+                : (parsed && parsed.action === 'save_sources'
+                    ? ('Saved to Doc Sources: ' + (parsed.summary || 'reference source(s)'))
+                    : res.text);
+              var toSave = (parsed && Array.isArray(parsed.save_sources)) ? parsed.save_sources.slice() : [];
+              if (useAgy) {
+                extractUrlsAsSources(ansText).forEach(function (u) { toSave.push(u); });
+              }
+              if (toSave.length > 0) {
+                var addedCnt = addSourcesToDoc(doc, toSave);
                 saveState();
                 renderDocSources();
+                if (addedCnt > 0) { showStatus('Saved ' + addedCnt + ' source(s) to doc', false, 3000); }
               }
-              var ansText = (parsed && typeof parsed.answer === 'string') ? parsed.answer : res.text;
+              var turnSources = (res.sources || []).slice();
+              toSave.forEach(function (s) {
+                if (s && s.url && !turnSources.some(function (d) { return d.uri === s.url; })) {
+                  turnSources.push({ uri: s.url, title: s.title || s.url });
+                }
+              });
               if (geminiChatTurns[pendingIdx]) {
-                geminiChatTurns[pendingIdx] = { q: q, a: ansText, sources: res.sources || [] };
+                geminiChatTurns[pendingIdx] = { q: q, a: ansText, sources: turnSources };
               }
             }
           })
