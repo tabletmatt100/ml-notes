@@ -140,19 +140,53 @@ function isSidebarOpen() {
   return document.getElementById('sidebar').classList.contains('open');
 }
 
+function isSourcesSidebarOpen() {
+  var el = document.getElementById('sources-sidebar');
+  return Boolean(el && el.classList.contains('open'));
+}
+
 function openSidebar() {
+  closeSourcesSidebar(true);
   renderSidebar();
   document.getElementById('sidebar').classList.add('open');
   document.getElementById('sidebar-backdrop').classList.add('open');
 }
 
-function closeSidebar() {
+function closeSidebar(keepBackdrop) {
   document.getElementById('sidebar').classList.remove('open');
-  document.getElementById('sidebar-backdrop').classList.remove('open');
+  if (!keepBackdrop && !isSourcesSidebarOpen()) {
+    document.getElementById('sidebar-backdrop').classList.remove('open');
+  }
 }
 
 function toggleSidebar() {
   if (isSidebarOpen()) { closeSidebar(); } else { openSidebar(); }
+}
+
+function openSourcesSidebar() {
+  closeSidebar(true);
+  renderDocSources();
+  var el = document.getElementById('sources-sidebar');
+  if (el) { el.classList.add('open'); }
+  document.getElementById('sidebar-backdrop').classList.add('open');
+}
+
+function closeSourcesSidebar(keepBackdrop) {
+  var el = document.getElementById('sources-sidebar');
+  if (el) { el.classList.remove('open'); }
+  if (!keepBackdrop && !isSidebarOpen()) {
+    document.getElementById('sidebar-backdrop').classList.remove('open');
+  }
+}
+
+function toggleSourcesSidebar() {
+  if (isSourcesSidebarOpen()) { closeSourcesSidebar(); } else { openSourcesSidebar(); }
+}
+
+function closeAllSidebars() {
+  closeSidebar(true);
+  closeSourcesSidebar(true);
+  document.getElementById('sidebar-backdrop').classList.remove('open');
 }
 
 function updateApiKeyButtonLabel() {
@@ -177,18 +211,28 @@ function renderAll() {
 /* ---------- Global Event Listeners & Keyboard Shortcuts ---------- */
 function initEvents() {
   document.getElementById('sidebar-toggle-btn').addEventListener('click', toggleSidebar);
-  document.getElementById('close-sidebar-btn').addEventListener('click', closeSidebar);
-  document.getElementById('sidebar-backdrop').addEventListener('click', closeSidebar);
+  document.getElementById('close-sidebar-btn').addEventListener('click', function () { closeSidebar(); });
+  document.getElementById('sources-toggle-btn').addEventListener('click', toggleSourcesSidebar);
+  document.getElementById('close-sources-btn').addEventListener('click', function () { closeSourcesSidebar(); });
+  document.getElementById('sidebar-backdrop').addEventListener('click', closeAllSidebars);
   document.getElementById('new-doc-btn').addEventListener('click', addDoc);
-  document.getElementById('add-source-btn').addEventListener('click', function () {
-    var url = window.prompt('Paste a reference URL (arXiv, article, etc.) for this document:', 'https://');
-    if (!url || !url.trim() || url.trim() === 'https://') { return; }
-    var cleanUrl = url.trim();
-    var title = window.prompt('Short title for this source (optional):', cleanUrl.replace(/^https?:\/\//, '').slice(0, 48));
+  document.getElementById('add-source-form').addEventListener('submit', function (e) {
+    e.preventDefault();
+    var urlInp = document.getElementById('source-url-input');
+    var titleInp = document.getElementById('source-title-input');
+    var rawUrl = urlInp ? urlInp.value.trim() : '';
+    if (!rawUrl) {
+      if (urlInp) { urlInp.focus(); }
+      return;
+    }
+    var cleanUrl = /^https?:\/\//i.test(rawUrl) ? rawUrl : ('https://' + rawUrl);
+    var title = titleInp ? titleInp.value.trim() : '';
     var doc = getActiveDoc();
-    addSourcesToDoc(doc, [{ title: (title || '').trim() || cleanUrl, url: cleanUrl, summary: '' }]);
+    addSourcesToDoc(doc, [{ title: title || cleanUrl.replace(/^https?:\/\/(?:www\.)?/i, '').slice(0, 48), url: cleanUrl, summary: '' }]);
     saveState();
     renderDocSources();
+    if (urlInp) { urlInp.value = ''; }
+    if (titleInp) { titleInp.value = ''; }
     showStatus('Added source to doc', false, 2400);
   });
   document.getElementById('undo-btn').addEventListener('click', performUndo);
@@ -332,9 +376,9 @@ function initEvents() {
         closeGeminiPopup();
         return;
       }
-      if (isSidebarOpen()) {
+      if (isSidebarOpen() || isSourcesSidebarOpen()) {
         e.preventDefault();
-        closeSidebar();
+        closeAllSidebars();
         return;
       }
     }
@@ -392,6 +436,13 @@ function initEvents() {
     if (e.altKey && !mod && e.key.toLowerCase() === 'i') {
       e.preventDefault();
       toggleInlineAnswers();
+      return;
+    }
+
+    /* Alt+S: toggle right sources sidebar */
+    if (e.altKey && !mod && e.key.toLowerCase() === 's') {
+      e.preventDefault();
+      toggleSourcesSidebar();
       return;
     }
 

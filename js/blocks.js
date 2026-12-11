@@ -77,17 +77,26 @@ function persistAiSources(doc, parsed, ansText, useAgy, baseSources) {
 function renderDocSources() {
   var list = document.getElementById('sources-list');
   var lbl = document.getElementById('sources-count-label');
-  if (!list) { return; }
+  var badge = document.getElementById('sources-badge');
   var doc = getActiveDoc();
   var sources = Array.isArray(doc.sources) ? doc.sources : [];
   if (lbl) {
     lbl.textContent = sources.length ? ('Doc Sources (' + sources.length + ')') : 'Doc Sources';
   }
+  if (badge) {
+    if (sources.length > 0) {
+      badge.textContent = String(sources.length);
+      badge.style.display = '';
+    } else {
+      badge.style.display = 'none';
+    }
+  }
+  if (!list) { return; }
   list.innerHTML = '';
   if (sources.length === 0) {
     var empty = document.createElement('div');
     empty.className = 'source-empty';
-    empty.textContent = 'Use : to find papers or + to add a URL';
+    empty.textContent = 'No sources attached yet. Use : with agy to look up papers, or paste a URL below.';
     list.appendChild(empty);
     return;
   }
@@ -106,6 +115,11 @@ function renderDocSources() {
       a.textContent = src.title || src.url;
       a.title = src.url;
       main.appendChild(a);
+      var urlSub = document.createElement('div');
+      urlSub.className = 'source-item-url';
+      urlSub.textContent = src.url.replace(/^https?:\/\/(?:www\.)?/i, '');
+      urlSub.title = src.url;
+      main.appendChild(urlSub);
     } else {
       var sp = document.createElement('span');
       sp.className = 'source-item-title';

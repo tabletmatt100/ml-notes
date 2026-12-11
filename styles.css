@@ -376,6 +376,40 @@ html, body {
   transform: translateX(0);
 }
 
+.sidebar-right {
+  left: auto;
+  right: 0;
+  width: 300px;
+  border-right: none;
+  border-left: 1px solid var(--border-mid);
+  transform: translateX(105%);
+}
+
+.sidebar-right.open {
+  transform: translateX(0);
+}
+
+.sources-toggle-btn {
+  position: relative;
+}
+
+.sources-badge {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  min-width: 15px;
+  height: 15px;
+  padding: 0 3px;
+  border-radius: 99px;
+  background: var(--active-bg);
+  color: var(--active-text);
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 15px;
+  text-align: center;
+  pointer-events: none;
+}
+
 .sidebar-header {
   display: flex;
   align-items: center;
@@ -530,38 +564,25 @@ html, body {
   padding: 6px 6px;
 }
 
-.sidebar-sources {
-  border-top: 1px solid var(--border-light);
-  padding: 8px 10px;
-  max-height: 155px;
+.sources-drawer-list {
+  flex: 1;
   overflow-y: auto;
+  padding: 10px;
   display: flex;
   flex-direction: column;
-  gap: 4px;
-}
-
-.sidebar-sources-hdr {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  font-size: 11px;
-  font-weight: 700;
-  letter-spacing: 0.05em;
-  text-transform: uppercase;
-  color: var(--muted);
-  margin-bottom: 2px;
+  gap: 8px;
 }
 
 .source-item {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
-  gap: 6px;
+  gap: 8px;
   background: var(--bg);
   border: 1px solid var(--border-light);
-  border-radius: 5px;
-  padding: 5px 7px;
-  font-size: 12px;
+  border-radius: 6px;
+  padding: 8px 10px;
+  font-size: 13px;
 }
 
 .source-item-main {
@@ -583,19 +604,84 @@ a.source-item-title:hover {
   text-decoration: underline;
 }
 
-.source-item-summary {
+.source-item-url {
   font-size: 11px;
-  color: var(--muted);
+  color: var(--subtle);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  margin-top: 1px;
+  margin-top: 2px;
+}
+
+.source-item-summary {
+  font-size: 12px;
+  color: var(--muted);
+  line-height: 1.35;
+  margin-top: 4px;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
 }
 
 .source-empty {
-  font-size: 11.5px;
+  font-size: 13px;
   color: var(--subtle);
-  padding: 2px 2px;
+  padding: 10px 4px;
+  line-height: 1.45;
+}
+
+.sources-add-form {
+  border-top: 1px solid var(--border-light);
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  background: var(--surface);
+}
+
+.sources-add-row {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+
+.sources-add-input {
+  width: 100%;
+  flex: 1;
+  min-width: 0;
+  height: 34px;
+  padding: 0 9px;
+  border: 1px solid var(--border-mid);
+  border-radius: 5px;
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font-ui);
+  font-size: 13px;
+  outline: none;
+}
+
+.sources-add-input:focus {
+  border-color: var(--text);
+}
+
+.sources-add-submit {
+  width: 34px;
+  height: 34px;
+  flex-shrink: 0;
+  border: 1px solid var(--active-bg);
+  border-radius: 5px;
+  background: var(--active-bg);
+  color: var(--active-text);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.sources-add-submit svg {
+  width: 16px;
+  height: 16px;
 }
 
 /* ---------- Main Editor Canvas ---------- */

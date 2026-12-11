@@ -42,6 +42,13 @@
           <span class="font-size-label" id="font-size-label">18</span>
           <button type="button" class="font-btn" id="font-inc-btn" aria-label="Increase font size (Ctrl+=)" title="Larger text (Ctrl+=)">A+</button>
         </div>
+        <button type="button" class="icon-btn sources-toggle-btn" id="sources-toggle-btn" aria-label="Toggle sources sidebar (Alt+S)" title="Doc Sources (Alt+S)">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="3" y="4" width="18" height="16" rx="2"></rect>
+            <line x1="15" y1="4" x2="15" y2="20"></line>
+          </svg>
+          <span class="sources-badge" id="sources-badge" style="display:none;">0</span>
+        </button>
       </div>
     </header>
 
@@ -75,21 +82,13 @@
       </div>
     </div>
     <div class="doc-list" id="doc-list"></div>
-    <div class="sidebar-sources" id="sidebar-sources">
-      <div class="sidebar-sources-hdr">
-        <span id="sources-count-label">Doc Sources</span>
-        <button type="button" class="doc-item-btn" id="add-source-btn" title="Add reference URL" aria-label="Add reference URL">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>
-        </button>
-      </div>
-      <div id="sources-list"></div>
-    </div>
     <div class="sidebar-footer">
       <div class="sidebar-shortcuts">
         <span class="kbd">line;</span><span>Trigger Gemini (fast)</span>
         <span class="kbd">line:</span><span>Trigger agy (web search)</span>
         <span class="kbd">Ctrl+;</span><span>Toggle editor / popup</span>
         <span class="kbd">Alt+I</span><span>Toggle inline answers</span>
+        <span class="kbd">Alt+S</span><span>Toggle sources</span>
         <span class="kbd">Ctrl+B</span><span>Toggle sidebar</span>
         <span class="kbd">Alt+N</span><span>New document</span>
         <span class="kbd">Alt+T</span><span>Insert inline tabs</span>
@@ -105,6 +104,34 @@
       </div>
       <button type="button" class="sidebar-key-btn" id="api-key-btn">Set Gemini API Key</button>
     </div>
+  </aside>
+
+  <!-- Right Sources Sidebar Drawer (hidden by default) -->
+  <aside class="sidebar sidebar-right" id="sources-sidebar" aria-label="Document sources sidebar">
+    <div class="sidebar-header">
+      <span class="sidebar-title" id="sources-count-label">Doc Sources</span>
+      <div class="sidebar-actions">
+        <button type="button" class="icon-btn" id="close-sources-btn" aria-label="Close sources sidebar (Esc)" title="Close (Esc)">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <line x1="18" y1="6" x2="6" y2="18"></line>
+            <line x1="6" y1="6" x2="18" y2="18"></line>
+          </svg>
+        </button>
+      </div>
+    </div>
+    <div class="sources-drawer-list" id="sources-list"></div>
+    <form class="sources-add-form" id="add-source-form">
+      <input type="url" id="source-url-input" class="sources-add-input" placeholder="Paste URL (https://...)" autocomplete="off" />
+      <div class="sources-add-row">
+        <input type="text" id="source-title-input" class="sources-add-input" placeholder="Short title (optional)" autocomplete="off" />
+        <button type="submit" class="sources-add-submit" id="add-source-btn" aria-label="Add source" title="Add source">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <line x1="12" y1="5" x2="12" y2="19"></line>
+            <line x1="5" y1="12" x2="19" y2="12"></line>
+          </svg>
+        </button>
+      </div>
+    </form>
   </aside>
 
   <!-- Gemini Question Popup (matches matt-learning articles popup) -->
