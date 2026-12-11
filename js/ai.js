@@ -56,14 +56,17 @@ function serializeBlockList(blocks, indent) {
       var preview = String(b.html || '').replace(/\s+/g, ' ').slice(0, 180);
       out.push(pad + '[' + b.id + '] (html widget "' + (b.title || '') + '"): ' + preview);
     } else if (b.type === 'qa') {
-      var qaSummary = (b.turns || []).map(function (t) {
-        var s = 'Q: ' + t.q + ' | A: ' + String(t.a || '').slice(0, 400);
+      var turns = Array.isArray(b.turns) ? b.turns : [];
+      if (turns.length > 0) {
+        var pIdx = Math.max(0, Math.min(turns.length - 1, Number(b.pageIdx) || 0));
+        var t = turns[pIdx];
+        var pageTag = turns.length > 1 ? (', page ' + (pIdx + 1) + '/' + turns.length) : '';
+        var s = 'Q: ' + (t.q || '') + '\n  A: ' + String(t.a || '');
         if (Array.isArray(t.sources) && t.sources.length > 0) {
-          s += ' [URLs: ' + t.sources.map(function (src) { return src.uri || src.url || ''; }).filter(Boolean).join(', ') + ']';
+          s += '\n  [URLs: ' + t.sources.map(function (src) { return src.uri || src.url || ''; }).filter(Boolean).join(', ') + ']';
         }
-        return s;
-      }).join(' ; ');
-      out.push(pad + '[' + b.id + '] (inline AI Q&A widget): ' + qaSummary);
+        out.push(pad + '[' + b.id + '] (inline AI Q&A widget' + pageTag + '):\n' + pad + '  ' + s.replace(/\n/g, '\n' + pad));
+      }
     }
   });
   return out;
