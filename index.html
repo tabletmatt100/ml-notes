@@ -3596,8 +3596,9 @@
           '2. If the user is asking to MODIFY, FORMAT, RENDER, CLEAN UP, ADD TO, OR ORGANIZE the document (e.g. "render above as latex", "make a table of...", "clean up my notes", "put this into tabs for intuition and math", "add a tab for examples", "turn this into a numbered list", "write the formula for softmax here", "fix typos"), return action="edit".',
           '',
           'TOOLS:',
-          '- You have Google Search and URL Context enabled. Use Google Search to verify niche ML concepts, papers, architectures, or exact equations instead of guessing, and use URL Context to read any URL the user pastes.',
-          '- Even after using search or reading a URL, your final output MUST STILL be ONLY valid JSON matching the schemas below (no markdown fences, no text outside JSON).',
+          '- You have URL Context enabled: if the user includes a URL (like an arXiv link or article), read it directly.',
+          '- If you are not sure about a niche paper or formula and no URL was provided, say so honestly instead of guessing.',
+          '- Your final output MUST STILL be ONLY valid JSON matching the schemas below (no markdown fences, no text outside JSON).',
           '',
           'OUTPUT STRICT JSON ONLY (no markdown fences, no commentary outside JSON):',
           '',
@@ -4123,12 +4124,12 @@
       function callGeminiGenerate(modelName, apiKey, systemText, contents, attempt, opts) {
         var options = typeof opts === 'boolean' ? { jsonMode: opts, useTools: false } : (opts || {});
         var useTools = Boolean(options.useTools);
-        var toolLevel = options.toolLevel || (useTools ? 'both' : 'none');
+        var toolLevel = options.toolLevel || (useTools ? 'url' : 'none');
         var jsonMode = Boolean(options.jsonMode);
 
         var url = 'https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(modelName) + ':generateContent?key=' + encodeURIComponent(apiKey);
         var genCfg = { temperature: 0.25 };
-        /* Gemini REST API does not allow responseMimeType=application/json together with search/url tools */
+        /* Gemini REST API does not allow responseMimeType=application/json together with tools */
         if (jsonMode && toolLevel === 'none') {
           genCfg.responseMimeType = 'application/json';
         }
@@ -4137,10 +4138,8 @@
           contents: contents,
           generationConfig: genCfg
         };
-        if (toolLevel === 'both') {
-          bodyObj.tools = [{ google_search: {} }, { url_context: {} }];
-        } else if (toolLevel === 'search') {
-          bodyObj.tools = [{ google_search: {} }];
+        if (toolLevel === 'url') {
+          bodyObj.tools = [{ urlContext: {} }];
         }
 
         return fetch(url, {
@@ -4165,12 +4164,11 @@
         }).catch(function (err) {
           var tries = attempt || 1;
           var msg = (err && err.message) || '';
-          /* Graceful fallback if a model rejects url_context or tools with HTTP 400 */
-          if (err.status === 400 && toolLevel !== 'none' && /tool|url_context|google_search|search|unsupported|not supported|invalid/i.test(msg)) {
-            var nextLevel = toolLevel === 'both' ? 'search' : 'none';
+          /* Graceful fallback if a model rejects urlContext with HTTP 400 or 429 */
+          if ((err.status === 400 || err.status === 429) && toolLevel !== 'none') {
             return callGeminiGenerate(modelName, apiKey, systemText, contents, 1, {
-              useTools: nextLevel !== 'none',
-              toolLevel: nextLevel,
+              useTools: false,
+              toolLevel: 'none',
               jsonMode: jsonMode
             });
           }
@@ -4486,7 +4484,7 @@
         var tab = getActiveTab(doc);
         var sysPrompt =
           'You are a concise, direct ML & math tutor helping the user with their notes. ' +
-          'You have Google Search and URL Context enabled—use Google Search to verify unfamiliar papers, architectures, or exact equations instead of guessing, and read any URL the user shares. ' +
+          'You have URL Context enabled—read any URL the user shares. If you are unsure about a niche paper without a URL, say so honestly instead of guessing. ' +
           'Answer directly in plain English with concrete numbers when helpful. Use $...$ or $$...$$ for LaTeX math. ' +
           'Keep answers compact and easy to scan on an E-ink screen.\n\n' +
           serializeTabForAi(doc, tab);
