@@ -912,6 +912,73 @@
       opacity: 1;
     }
 
+    /* Inline 2D Graph Block */
+    .block-graph {
+      margin: 14px 0;
+      outline: none;
+    }
+
+    .graph-card {
+      border: 1px solid var(--border-mid);
+      border-radius: 6px;
+      background: var(--bg);
+      padding: 10px 12px 8px 12px;
+      overflow-x: auto;
+    }
+
+    .block-graph:focus .graph-card {
+      box-shadow: inset 0 0 0 1.5px var(--muted);
+    }
+
+    .graph-header {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+      margin-bottom: 6px;
+    }
+
+    .graph-title {
+      font-family: var(--font-ui);
+      font-size: 0.88em;
+      font-weight: 600;
+      color: var(--text);
+    }
+
+    .graph-legend {
+      display: inline-flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 12px;
+      font-family: var(--font-ui);
+      font-size: 12px;
+      color: var(--muted);
+    }
+
+    .graph-legend-item {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+    }
+
+    .graph-svg {
+      display: block;
+      width: 100%;
+      max-width: 660px;
+      height: auto;
+      margin: 0 auto;
+    }
+
+    .block-graph .table-controls {
+      opacity: 0.65;
+    }
+
+    .block-graph:focus-within .table-controls,
+    .block-graph:hover .table-controls {
+      opacity: 1;
+    }
+
     /* ---------- Ask Gemini Popup (Matches matt-learning/common.css) ---------- */
     #gemini-ask-overlay {
       display: none;
@@ -1881,6 +1948,9 @@
         if (block.type === 'details') {
           return buildDetailsBlock(block, idx, tab);
         }
+        if (block.type === 'graph') {
+          return buildGraphBlock(block, idx, tab);
+        }
         if (block.type === 'code') {
           return buildCodeBlock(block, idx, tab);
         }
@@ -2124,6 +2194,367 @@
         ctrls.appendChild(renBtn);
         ctrls.appendChild(delBtn);
         wrap.appendChild(ctrls);
+
+        return wrap;
+      }
+
+      /* ---------- 2D Graph Block (E-ink SVG) ---------- */
+      function compileGraphFn(expr) {
+        if (!expr || typeof expr !== 'string') { return null; }
+        var cleaned = expr.trim()
+          .replace(/^y\s*=\s*/i, '')
+          .replace(/^f\s*\(\s*x\s*\)\s*=\s*/i, '')
+          .replace(/\^/g, '**');
+        /* Only allow safe math identifiers & operators */
+        var stripped = cleaned.replace(/\b(?:sin|cos|tan|asin|acos|atan|sinh|cosh|tanh|exp|log|ln|log10|log2|sqrt|abs|min|max|pow|floor|ceil|round|sign|pi|PI|e|E|sigmoid|relu|softplus|gelu|erf|x)\b/g, '');
+        if (/[^0-9+\-*/().,\s<>?:=&|!]/.test(stripped)) {
+          return null;
+        }
+        try {
+          var fn = new Function(
+            'x',
+            'var sin=Math.sin,cos=Math.cos,tan=Math.tan,asin=Math.asin,acos=Math.acos,atan=Math.atan,' +
+            'sinh=Math.sinh,cosh=Math.cosh,tanh=Math.tanh,exp=Math.exp,log=Math.log,ln=Math.log,' +
+            'log10=Math.log10,log2=Math.log2,sqrt=Math.sqrt,abs=Math.abs,min=Math.min,max=Math.max,' +
+            'pow=Math.pow,floor=Math.floor,ceil=Math.ceil,round=Math.round,sign=Math.sign,' +
+            'pi=Math.PI,PI=Math.PI,e=Math.E,E=Math.E,' +
+            'sigmoid=function(v){return 1/(1+Math.exp(-v));},' +
+            'relu=function(v){return v>0?v:0;},' +
+            'softplus=function(v){return Math.log(1+Math.exp(v));},' +
+            'erf=function(v){var s=v<0?-1:1;v=Math.abs(v);var t=1/(1+0.3275911*v);return s*(1-((((1.061405429*t-1.453152027)*t)+1.421413741)*t-0.284496736)*t+0.254829592)*t*Math.exp(-v*v);},' +
+            'gelu=function(v){return 0.5*v*(1+erf(v/Math.SQRT2));};' +
+            'return (' + cleaned + ');'
+          );
+          return function (xVal) {
+            try {
+              var y = fn(xVal);
+              return (typeof y === 'number' && isFinite(y)) ? y : NaN;
+            } catch (err) {
+              return NaN;
+            }
+          };
+        } catch (err2) {
+          return null;
+        }
+      }
+
+      function computeNiceTicks(minVal, maxVal, targetCount) {
+        var range = maxVal - minVal;
+        if (!isFinite(range) || range <= 0) { return [minVal]; }
+        var roughStep = range / (targetCount || 5);
+        var pow10 = Math.pow(10, Math.floor(Math.log10(roughStep)));
+        var frac = roughStep / pow10;
+        var niceFrac = frac <= 1.5 ? 1 : (frac <= 3 ? 2 : (frac <= 7 ? 5 : 10));
+        var step = niceFrac * pow10;
+        var start = Math.ceil(minVal / step) * step;
+        var ticks = [];
+        for (var v = start; v <= maxVal + step * 1e-6 && ticks.length < 20; v += step) {
+          var rounded = Math.abs(v) < step * 1e-6 ? 0 : Number(v.toPrecision(6));
+          ticks.push(rounded);
+        }
+        return ticks;
+      }
+
+      function formatTick(v) {
+        if (Math.abs(v) < 1e-9) { return '0'; }
+        if (Math.abs(v) >= 1000 || Math.abs(v) < 0.01) { return v.toExponential(1); }
+        return String(Number(v.toFixed(3)));
+      }
+
+      function buildGraphBlock(block, idx, tab) {
+        var wrap = document.createElement('div');
+        wrap.className = 'block block-graph';
+        wrap.setAttribute('data-block-id', block.id);
+        wrap.setAttribute('tabindex', '0');
+        wrap.setAttribute('title', '2D Graph (Backspace to delete, Enter for new line below)');
+
+        var seriesList = Array.isArray(block.series) ? block.series : [];
+        var xMin = isFinite(Number(block.xMin)) ? Number(block.xMin) : -5;
+        var xMax = isFinite(Number(block.xMax)) ? Number(block.xMax) : 5;
+        if (xMax <= xMin) { xMax = xMin + 10; }
+
+        /* Sample function series & collect points for auto y-range */
+        var sampled = seriesList.map(function (s, sIdx) {
+          var pts = [];
+          var kind = s.kind || (s.fn ? 'line' : 'line');
+          if (s.fn) {
+            var evalFn = compileGraphFn(s.fn);
+            if (evalFn) {
+              var N = 260;
+              for (var i = 0; i <= N; i++) {
+                var xv = xMin + (xMax - xMin) * (i / N);
+                var yv = evalFn(xv);
+                pts.push([xv, yv]);
+              }
+            }
+          } else if (Array.isArray(s.points)) {
+            s.points.forEach(function (p) {
+              if (Array.isArray(p) && p.length >= 2) {
+                var px = Number(p[0]);
+                var py = Number(p[1]);
+                if (isFinite(px) && isFinite(py)) { pts.push([px, py]); }
+              }
+            });
+          }
+          var defaultStyles = [
+            { stroke: '#111111', dash: '' },
+            { stroke: '#444444', dash: '6,4' },
+            { stroke: '#111111', dash: '2,3' },
+            { stroke: '#666666', dash: '8,3,2,3' }
+          ];
+          var preset = defaultStyles[sIdx % defaultStyles.length];
+          var dash = preset.dash;
+          if (s.style === 'solid') { dash = ''; }
+          else if (s.style === 'dashed') { dash = '6,4'; }
+          else if (s.style === 'dotted') { dash = '2,3'; }
+          return {
+            label: s.label || '',
+            kind: kind,
+            pts: pts,
+            stroke: preset.stroke,
+            dash: dash
+          };
+        });
+
+        var yMin = isFinite(Number(block.yMin)) ? Number(block.yMin) : null;
+        var yMax = isFinite(Number(block.yMax)) ? Number(block.yMax) : null;
+        if (yMin === null || yMax === null) {
+          var ys = [];
+          sampled.forEach(function (s) {
+            s.pts.forEach(function (p) {
+              if (isFinite(p[1]) && Math.abs(p[1]) < 1e6) { ys.push(p[1]); }
+            });
+          });
+          if (ys.length > 0) {
+            var lo = Math.min.apply(null, ys);
+            var hi = Math.max.apply(null, ys);
+            var pad = (hi - lo) * 0.12 || 1;
+            if (yMin === null) { yMin = lo - pad; }
+            if (yMax === null) { yMax = hi + pad; }
+          } else {
+            if (yMin === null) { yMin = -5; }
+            if (yMax === null) { yMax = 5; }
+          }
+        }
+        if (yMax <= yMin) { yMax = yMin + 2; }
+
+        var W = 620;
+        var H = 310;
+        var padL = 52;
+        var padR = 18;
+        var padT = 14;
+        var padB = 42;
+        var plotW = W - padL - padR;
+        var plotH = H - padT - padB;
+
+        function mapX(x) { return padL + ((x - xMin) / (xMax - xMin)) * plotW; }
+        function mapY(y) { return padT + ((yMax - y) / (yMax - yMin)) * plotH; }
+
+        var clipId = 'clip-' + block.id;
+        var svgParts = [];
+        svgParts.push('<svg class="graph-svg" viewBox="0 0 ' + W + ' ' + H + '" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="' + escapeHtml(block.title || '2D Graph') + '">');
+        svgParts.push('<defs><clipPath id="' + clipId + '"><rect x="' + padL + '" y="' + padT + '" width="' + plotW + '" height="' + plotH + '"/></clipPath></defs>');
+
+        /* Plot background */
+        svgParts.push('<rect x="' + padL + '" y="' + padT + '" width="' + plotW + '" height="' + plotH + '" fill="#ffffff" stroke="#cccccc" stroke-width="1"/>');
+
+        /* Grid & ticks */
+        var xTicks = computeNiceTicks(xMin, xMax, 6);
+        var yTicks = computeNiceTicks(yMin, yMax, 5);
+        var showGrid = block.grid !== false;
+
+        xTicks.forEach(function (tx) {
+          var sx = mapX(tx);
+          if (showGrid) {
+            svgParts.push('<line x1="' + sx.toFixed(1) + '" y1="' + padT + '" x2="' + sx.toFixed(1) + '" y2="' + (padT + plotH) + '" stroke="#eaeaea" stroke-width="1"/>');
+          }
+          svgParts.push('<line x1="' + sx.toFixed(1) + '" y1="' + (padT + plotH) + '" x2="' + sx.toFixed(1) + '" y2="' + (padT + plotH + 4) + '" stroke="#888888" stroke-width="1"/>');
+          svgParts.push('<text x="' + sx.toFixed(1) + '" y="' + (padT + plotH + 17) + '" text-anchor="middle" font-family="sans-serif" font-size="11" fill="#555555">' + escapeHtml(formatTick(tx)) + '</text>');
+        });
+
+        yTicks.forEach(function (ty) {
+          var sy = mapY(ty);
+          if (showGrid) {
+            svgParts.push('<line x1="' + padL + '" y1="' + sy.toFixed(1) + '" x2="' + (padL + plotW) + '" y2="' + sy.toFixed(1) + '" stroke="#eaeaea" stroke-width="1"/>');
+          }
+          svgParts.push('<line x1="' + (padL - 4) + '" y1="' + sy.toFixed(1) + '" x2="' + padL + '" y2="' + sy.toFixed(1) + '" stroke="#888888" stroke-width="1"/>');
+          svgParts.push('<text x="' + (padL - 8) + '" y="' + (sy + 4).toFixed(1) + '" text-anchor="end" font-family="sans-serif" font-size="11" fill="#555555">' + escapeHtml(formatTick(ty)) + '</text>');
+        });
+
+        /* Origin axes x=0 and y=0 */
+        if (xMin <= 0 && xMax >= 0) {
+          var x0 = mapX(0);
+          svgParts.push('<line x1="' + x0.toFixed(1) + '" y1="' + padT + '" x2="' + x0.toFixed(1) + '" y2="' + (padT + plotH) + '" stroke="#777777" stroke-width="1.2"/>');
+        }
+        if (yMin <= 0 && yMax >= 0) {
+          var y0 = mapY(0);
+          svgParts.push('<line x1="' + padL + '" y1="' + y0.toFixed(1) + '" x2="' + (padL + plotW) + '" y2="' + y0.toFixed(1) + '" stroke="#777777" stroke-width="1.2"/>');
+        }
+
+        /* Series paths & scatter points (clipped to plot area) */
+        svgParts.push('<g clip-path="url(#' + clipId + ')">');
+        sampled.forEach(function (s) {
+          if (s.kind !== 'scatter') {
+            var dParts = [];
+            var penDown = false;
+            var prevY = null;
+            var ySpan = yMax - yMin;
+            for (var i = 0; i < s.pts.length; i++) {
+              var px = s.pts[i][0];
+              var py = s.pts[i][1];
+              if (!isFinite(py) || Math.abs(py) > Math.max(Math.abs(yMin), Math.abs(yMax), 10) * 20) {
+                penDown = false;
+                prevY = null;
+                continue;
+              }
+              /* Break path across huge vertical jumps (e.g., asymptotes like 1/x or tan(x)) */
+              if (prevY !== null && Math.abs(py - prevY) > ySpan * 2.5) {
+                penDown = false;
+              }
+              var sx = mapX(px).toFixed(2);
+              var sy = mapY(py).toFixed(2);
+              dParts.push((penDown ? 'L' : 'M') + sx + ',' + sy);
+              penDown = true;
+              prevY = py;
+            }
+            if (dParts.length > 0) {
+              var dashAttr = s.dash ? (' stroke-dasharray="' + s.dash + '"') : '';
+              svgParts.push('<path d="' + dParts.join(' ') + '" fill="none" stroke="' + s.stroke + '" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"' + dashAttr + '/>');
+            }
+          }
+          if (s.kind === 'scatter' || s.kind === 'line+scatter') {
+            s.pts.forEach(function (p) {
+              if (!isFinite(p[1])) { return; }
+              svgParts.push('<circle cx="' + mapX(p[0]).toFixed(1) + '" cy="' + mapY(p[1]).toFixed(1) + '" r="3.5" fill="' + s.stroke + '" stroke="#ffffff" stroke-width="1"/>');
+            });
+          }
+        });
+
+        /* Annotations */
+        if (Array.isArray(block.annotations)) {
+          block.annotations.forEach(function (ann) {
+            var ax = Number(ann.x);
+            var ay = Number(ann.y);
+            if (!isFinite(ax) || !isFinite(ay)) { return; }
+            var sx = mapX(ax);
+            var sy = mapY(ay);
+            svgParts.push('<circle cx="' + sx.toFixed(1) + '" cy="' + sy.toFixed(1) + '" r="3.5" fill="#111111" stroke="#ffffff" stroke-width="1.2"/>');
+            if (ann.label) {
+              var anchor = sx > padL + plotW * 0.72 ? 'end' : 'start';
+              var dx = anchor === 'end' ? -7 : 7;
+              svgParts.push('<text x="' + (sx + dx).toFixed(1) + '" y="' + (sy - 6).toFixed(1) + '" text-anchor="' + anchor + '" font-family="sans-serif" font-size="11" font-weight="600" fill="#111111">' + escapeHtml(ann.label) + '</text>');
+            }
+          });
+        }
+        svgParts.push('</g>');
+
+        /* Axis labels */
+        if (block.xLabel) {
+          svgParts.push('<text x="' + (padL + plotW / 2).toFixed(1) + '" y="' + (H - 6) + '" text-anchor="middle" font-family="sans-serif" font-size="12" fill="#444444">' + escapeHtml(block.xLabel) + '</text>');
+        }
+        if (block.yLabel) {
+          svgParts.push('<text x="15" y="' + (padT + plotH / 2).toFixed(1) + '" text-anchor="middle" font-family="sans-serif" font-size="12" fill="#444444" transform="rotate(-90 15 ' + (padT + plotH / 2).toFixed(1) + ')">' + escapeHtml(block.yLabel) + '</text>');
+        }
+        svgParts.push('</svg>');
+
+        var card = document.createElement('div');
+        card.className = 'graph-card';
+
+        var hasLegend = sampled.some(function (s) { return Boolean(s.label); });
+        if (block.title || hasLegend) {
+          var hdr = document.createElement('div');
+          hdr.className = 'graph-header';
+          if (block.title) {
+            var titleEl = document.createElement('div');
+            titleEl.className = 'graph-title';
+            titleEl.textContent = block.title;
+            hdr.appendChild(titleEl);
+          }
+          if (hasLegend) {
+            var leg = document.createElement('div');
+            leg.className = 'graph-legend';
+            sampled.forEach(function (s) {
+              if (!s.label) { return; }
+              var item = document.createElement('span');
+              item.className = 'graph-legend-item';
+              var sw = '<svg width="20" height="10" viewBox="0 0 20 10" aria-hidden="true">';
+              if (s.kind === 'scatter') {
+                sw += '<circle cx="10" cy="5" r="3.5" fill="' + s.stroke + '"/>';
+              } else {
+                sw += '<line x1="1" y1="5" x2="19" y2="5" stroke="' + s.stroke + '" stroke-width="2.2"' + (s.dash ? ' stroke-dasharray="' + s.dash + '"' : '') + '/>';
+              }
+              sw += '</svg>';
+              item.innerHTML = sw + '<span>' + escapeHtml(s.label) + '</span>';
+              leg.appendChild(item);
+            });
+            hdr.appendChild(leg);
+          }
+          card.appendChild(hdr);
+        }
+
+        var svgWrap = document.createElement('div');
+        svgWrap.innerHTML = svgParts.join('');
+        card.appendChild(svgWrap);
+        wrap.appendChild(card);
+
+        var ctrls = document.createElement('div');
+        ctrls.className = 'table-controls';
+        var delBtn = document.createElement('button');
+        delBtn.type = 'button';
+        delBtn.className = 'table-ctrl-btn';
+        delBtn.textContent = 'delete graph';
+        delBtn.addEventListener('click', function () {
+          var doc = getActiveDoc();
+          var curTab = getActiveTab(doc);
+          var loc = findBlockLoc(curTab, block.id);
+          if (!loc) { return; }
+          pushUndo(doc, 'Delete graph', false);
+          loc.list.splice(loc.index, 1);
+          if (loc.list.length === 0) {
+            loc.list.push({ id: uid('b'), type: 'text', text: '', createdAt: Date.now() });
+          }
+          saveState();
+          renderEditor({ blockId: loc.list[Math.max(0, loc.index - 1)].id, caret: 'end' });
+        });
+        ctrls.appendChild(delBtn);
+        wrap.appendChild(ctrls);
+
+        wrap.addEventListener('keydown', function (e) {
+          var doc = getActiveDoc();
+          var curTab = getActiveTab(doc);
+          var loc = findBlockLoc(curTab, block.id);
+          if (!loc) { return; }
+          if (e.key === 'ArrowUp') {
+            e.preventDefault();
+            if (loc.index > 0) { focusBlock(loc.list[loc.index - 1].id, 'end'); }
+            else if (loc.parentContainer && loc.parentIndex > 0) { focusBlock(curTab.blocks[loc.parentIndex - 1].id, 'end'); }
+          } else if (e.key === 'ArrowDown') {
+            e.preventDefault();
+            if (loc.index < loc.list.length - 1) {
+              focusBlock(loc.list[loc.index + 1].id, 'start');
+            } else {
+              var nb = { id: uid('b'), type: 'text', text: '', createdAt: Date.now() };
+              loc.list.push(nb);
+              saveState();
+              renderEditor({ blockId: nb.id, caret: 0 });
+            }
+          } else if (e.key === 'Enter') {
+            e.preventDefault();
+            var nb2 = { id: uid('b'), type: 'text', text: '', createdAt: Date.now() };
+            loc.list.splice(loc.index + 1, 0, nb2);
+            saveState();
+            renderEditor({ blockId: nb2.id, caret: 0 });
+          } else if (e.key === 'Backspace' || e.key === 'Delete') {
+            e.preventDefault();
+            pushUndo(doc, 'Delete graph', false);
+            loc.list.splice(loc.index, 1);
+            if (loc.list.length === 0) {
+              loc.list.push({ id: uid('b'), type: 'text', text: '', createdAt: Date.now() });
+            }
+            saveState();
+            renderEditor({ blockId: loc.list[Math.max(0, loc.index - 1)].id, caret: 'end' });
+          }
+        });
 
         return wrap;
       }
@@ -2624,10 +3055,10 @@
             else if (typeof caret === 'number') { pos = Math.max(0, Math.min(ta.value.length, caret)); }
             try { ta.setSelectionRange(pos, pos); } catch (e) {}
           }
-        } else if (block.type === 'math') {
+        } else if (block.type === 'math' || block.type === 'graph') {
           focusedBlockId = null;
-          var mathEl = document.querySelector('[data-block-id="' + block.id + '"]');
-          if (mathEl) { mathEl.focus(); }
+          var focusEl = document.querySelector('[data-block-id="' + block.id + '"]');
+          if (focusEl) { focusEl.focus(); }
         } else if (block.type === 'code') {
           focusedBlockId = null;
           var codeTa = document.querySelector('[data-block-id="' + block.id + '"] textarea');
@@ -2862,6 +3293,11 @@
           } else if (b.type === 'details') {
             out.push(pad + '[' + b.id + '] (collapsible details, summary="' + (b.summary || 'Details') + '", ' + (b.open === false ? 'collapsed' : 'open') + '):');
             out = out.concat(serializeBlockList(b.blocks, pad + '  '));
+          } else if (b.type === 'graph') {
+            var sDesc = (b.series || []).map(function (s) {
+              return (s.label ? s.label + ': ' : '') + (s.fn ? 'y=' + s.fn : ((s.points || []).length + ' pts'));
+            }).join('; ');
+            out.push(pad + '[' + b.id + '] (2d graph "' + (b.title || '') + '", x=[' + b.xMin + ',' + b.xMax + '], y=[' + b.yMin + ',' + b.yMax + ']): ' + sDesc);
           }
         });
         return out;
@@ -2949,7 +3385,8 @@
           '- {"type": "math", "tex": "..."}  (display LaTeX WITHOUT $$ delimiters)',
           '- {"type": "table", "headers": ["Col1", "Col2"], "rows": [["r1c1", "r1c2"]]}  (cells can contain inline $latex$)',
           '- {"type": "tabs", "tabs": [{"title": "Tab 1", "blocks": [BLOCK, ...]}, {"title": "Tab 2", "blocks": [BLOCK, ...]}]}  (inline tab widget right inside the document, like tables! Each tab holds blocks: text, math, table, code)',
-          '- {"type": "details", "summary": "Section Title", "open": false, "blocks": [BLOCK, ...]}  (collapsible HTML <details><summary> section! Holds blocks: text, math, table, code, tabs)',
+          '- {"type": "details", "summary": "Section Title", "open": false, "blocks": [BLOCK, ...]}  (collapsible HTML <details><summary> section! Holds blocks: text, math, table, code, tabs, graph)',
+          '- {"type": "graph", "title": "Title", "xLabel": "x", "yLabel": "y", "xMin": -5, "xMax": 5, "yMin": -1, "yMax": 2, "series": [{"label": "Sigmoid", "fn": "1/(1+exp(-x))", "style": "solid"}, {"label": "Points", "points": [[-2,0],[0,1]], "kind": "scatter"}], "annotations": [{"x": 0, "y": 0.5, "label": "(0, 0.5)"}]}  (2D SVG plot! fn supports x, + - * / ^, sin/cos/tan/tanh/exp/log/ln/sqrt/abs/min/max/pi/e/sigmoid/relu/softplus/gelu/erf; kind is "line"|"scatter"|"line+scatter"; style is "solid"|"dashed"|"dotted"; yMin/yMax optional)',
           '- {"type": "code", "lang": "python", "code": "..."}',
           '',
           'IMPORTANT RULES FOR EDITS:',
@@ -2957,6 +3394,7 @@
           '- Prefer targeted replace/insert_after/delete ops over replace_tab whenever possible so concurrent user typing elsewhere in the document is preserved.',
           '- When asked to make tabs or put content into tabs (e.g. "make tabs for intuition and math", "put this into tabs"), insert an inline {"type": "tabs", "tabs": [...]} block right in the document using replace or insert_after.',
           '- When asked to make a collapsible section, dropdown, toggle, or details/summary (e.g. "put this proof in a collapsible section"), insert a {"type": "details", "summary": "...", "open": false, "blocks": [...]} block.',
+          '- When asked to graph/plot a function, curve, distribution, or 2D data (e.g. "graph sigmoid and relu", "plot cross entropy loss"), insert ONLY a {"type": "graph", ...} block with no extra filler text unless asked.',
           '- When asked to insert or render an equation/formula (e.g. "insert softmax equation", "equation for cross entropy", "render as latex"), insert ONLY the {"type": "math", "tex": "..."} block—DO NOT add any introductory text, label, heading, or explanation before or after it unless the user explicitly asks for an explanation.',
           '- Same for tables, tabs, or code: insert ONLY the requested block(s) with no filler text like "Here is..." or extra titles unless asked.',
           '- Escape all LaTeX backslashes properly for valid JSON (e.g. "\\\\frac{1}{\\\\sqrt{d_k}}", "\\\\theta", "\\\\text{...}").'
@@ -3075,6 +3513,42 @@
               summary: String(b.summary || b.title || 'Details'),
               open: b.open !== false,
               blocks: detBlocks,
+              createdAt: now
+            };
+          }
+          if (b.type === 'graph') {
+            var normSeries = Array.isArray(b.series) ? b.series.map(function (s) {
+              if (!s || typeof s !== 'object') { return null; }
+              var obj = {
+                label: s.label ? String(s.label) : '',
+                kind: s.kind ? String(s.kind) : (s.fn ? 'line' : 'line'),
+                style: s.style ? String(s.style) : ''
+              };
+              if (s.fn) { obj.fn = String(s.fn); }
+              if (Array.isArray(s.points)) {
+                obj.points = s.points
+                  .filter(function (p) { return Array.isArray(p) && p.length >= 2 && isFinite(Number(p[0])) && isFinite(Number(p[1])); })
+                  .map(function (p) { return [Number(p[0]), Number(p[1])]; });
+              }
+              return obj;
+            }).filter(Boolean) : [];
+            var normAnn = Array.isArray(b.annotations) ? b.annotations.map(function (a) {
+              if (!a || !isFinite(Number(a.x)) || !isFinite(Number(a.y))) { return null; }
+              return { x: Number(a.x), y: Number(a.y), label: a.label ? String(a.label) : '' };
+            }).filter(Boolean) : [];
+            return {
+              id: uid('b'),
+              type: 'graph',
+              title: b.title ? String(b.title) : '',
+              xLabel: b.xLabel ? String(b.xLabel) : '',
+              yLabel: b.yLabel ? String(b.yLabel) : '',
+              xMin: isFinite(Number(b.xMin)) ? Number(b.xMin) : -5,
+              xMax: isFinite(Number(b.xMax)) ? Number(b.xMax) : 5,
+              yMin: (b.yMin !== undefined && b.yMin !== null && isFinite(Number(b.yMin))) ? Number(b.yMin) : null,
+              yMax: (b.yMax !== undefined && b.yMax !== null && isFinite(Number(b.yMax))) ? Number(b.yMax) : null,
+              grid: b.grid !== false,
+              series: normSeries,
+              annotations: normAnn,
               createdAt: now
             };
           }
