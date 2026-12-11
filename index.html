@@ -979,6 +979,49 @@
       opacity: 1;
     }
 
+    /* Inline Custom HTML / Diagram / Widget Block */
+    .block-html {
+      margin: 14px 0;
+      outline: none;
+    }
+
+    .html-card {
+      border: 1px solid var(--border-mid);
+      border-radius: 6px;
+      background: var(--bg);
+      padding: 10px 12px;
+      overflow-x: auto;
+    }
+
+    .block-html:focus .html-card {
+      box-shadow: inset 0 0 0 1.5px var(--muted);
+    }
+
+    .html-card-title {
+      font-family: var(--font-ui);
+      font-size: 0.85em;
+      font-weight: 600;
+      color: var(--muted);
+      margin-bottom: 6px;
+    }
+
+    .html-iframe {
+      width: 100%;
+      border: none;
+      display: block;
+      min-height: 60px;
+      background: #ffffff;
+    }
+
+    .block-html .table-controls {
+      opacity: 0.65;
+    }
+
+    .block-html:focus-within .table-controls,
+    .block-html:hover .table-controls {
+      opacity: 1;
+    }
+
     /* ---------- Ask Gemini Popup (Matches matt-learning/common.css) ---------- */
     #gemini-ask-overlay {
       display: none;
@@ -1951,6 +1994,9 @@
         if (block.type === 'graph') {
           return buildGraphBlock(block, idx, tab);
         }
+        if (block.type === 'html') {
+          return buildHtmlBlock(block, idx, tab);
+        }
         if (block.type === 'code') {
           return buildCodeBlock(block, idx, tab);
         }
@@ -2559,6 +2605,145 @@
         return wrap;
       }
 
+      /* ---------- Inline Custom HTML / Diagram / Widget Block ---------- */
+      var htmlIframeRegistry = {};
+
+      window.addEventListener('message', function (e) {
+        var data = e.data;
+        if (!data || data.type !== 'ml-notes-html-height' || !data.id) { return; }
+        var iframe = htmlIframeRegistry[data.id];
+        if (iframe && typeof data.height === 'number' && data.height > 0) {
+          iframe.style.height = Math.min(1200, Math.max(40, Math.ceil(data.height) + 4)) + 'px';
+        }
+      });
+
+      function buildHtmlBlock(block, idx, tab) {
+        var wrap = document.createElement('div');
+        wrap.className = 'block block-html';
+        wrap.setAttribute('data-block-id', block.id);
+        wrap.setAttribute('tabindex', '0');
+        wrap.setAttribute('title', 'Custom HTML widget (Backspace to delete, Enter for new line below)');
+
+        var card = document.createElement('div');
+        card.className = 'html-card';
+
+        if (block.title) {
+          var titleEl = document.createElement('div');
+          titleEl.className = 'html-card-title';
+          titleEl.textContent = block.title;
+          card.appendChild(titleEl);
+        }
+
+        var rawHtml = String(block.html || '');
+        var hasScript = /<script[\s>]/i.test(rawHtml) || /\son[a-z]+\s*=/i.test(rawHtml);
+
+        if (!hasScript && typeof HTMLElement.prototype.attachShadow === 'function') {
+          /* Static HTML/SVG diagram -> Shadow DOM for instant auto-height + CSS isolation + KaTeX */
+          var host = document.createElement('div');
+          var shadow = host.attachShadow({ mode: 'open' });
+          var baseCss =
+            ':host { display: block; color: #111; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; font-size: 15px; line-height: 1.5; }' +
+            '* { box-sizing: border-box; }' +
+            'svg { max-width: 100%; height: auto; display: block; margin: 0 auto; }' +
+            'table { border-collapse: collapse; max-width: 100%; }';
+          shadow.innerHTML =
+            '<link rel="stylesheet" href="katex/katex.min.css">' +
+            '<style>' + baseCss + '</style>' +
+            '<div class="html-root">' + rawHtml + '</div>';
+          var rootNode = shadow.querySelector('.html-root');
+          if (rootNode) { renderMathIn(rootNode); }
+          card.appendChild(host);
+        } else {
+          /* Interactive widget with <script> -> sandboxed auto-resizing iframe (no localStorage access) */
+          var frameId = block.id + '-' + Math.random().toString(36).slice(2, 6);
+          var iframe = document.createElement('iframe');
+          iframe.className = 'html-iframe';
+          iframe.setAttribute('sandbox', 'allow-scripts');
+          iframe.setAttribute('scrolling', 'no');
+          iframe.setAttribute('title', block.title || 'Interactive widget');
+          htmlIframeRegistry[frameId] = iframe;
+
+          var resizeScript =
+            '<script>(function(){' +
+            'var id=' + JSON.stringify(frameId) + ';' +
+            'function send(){var h=Math.max(document.body?document.body.scrollHeight:0,document.documentElement?document.documentElement.scrollHeight:0);parent.postMessage({type:"ml-notes-html-height",id:id,height:h},"*");}' +
+            'window.addEventListener("load",send);' +
+            'if(typeof ResizeObserver!=="undefined"){new ResizeObserver(send).observe(document.documentElement);}' +
+            'setTimeout(send,30);setTimeout(send,200);' +
+            '})();<\/script>';
+
+          iframe.srcdoc =
+            '<!DOCTYPE html><html><head><meta charset="UTF-8"><style>' +
+            'html,body{margin:0;padding:2px;background:#fff;color:#111;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;font-size:15px;line-height:1.45;}' +
+            '*{box-sizing:border-box;}svg{max-width:100%;height:auto;}' +
+            '</style></head><body>' + rawHtml + resizeScript + '</body></html>';
+          card.appendChild(iframe);
+        }
+
+        wrap.appendChild(card);
+
+        var ctrls = document.createElement('div');
+        ctrls.className = 'table-controls';
+        var delBtn = document.createElement('button');
+        delBtn.type = 'button';
+        delBtn.className = 'table-ctrl-btn';
+        delBtn.textContent = 'delete widget';
+        delBtn.addEventListener('click', function () {
+          var doc = getActiveDoc();
+          var curTab = getActiveTab(doc);
+          var loc = findBlockLoc(curTab, block.id);
+          if (!loc) { return; }
+          pushUndo(doc, 'Delete HTML widget', false);
+          loc.list.splice(loc.index, 1);
+          if (loc.list.length === 0) {
+            loc.list.push({ id: uid('b'), type: 'text', text: '', createdAt: Date.now() });
+          }
+          saveState();
+          renderEditor({ blockId: loc.list[Math.max(0, loc.index - 1)].id, caret: 'end' });
+        });
+        ctrls.appendChild(delBtn);
+        wrap.appendChild(ctrls);
+
+        wrap.addEventListener('keydown', function (e) {
+          var doc = getActiveDoc();
+          var curTab = getActiveTab(doc);
+          var loc = findBlockLoc(curTab, block.id);
+          if (!loc) { return; }
+          if (e.key === 'ArrowUp') {
+            e.preventDefault();
+            if (loc.index > 0) { focusBlock(loc.list[loc.index - 1].id, 'end'); }
+            else if (loc.parentContainer && loc.parentIndex > 0) { focusBlock(curTab.blocks[loc.parentIndex - 1].id, 'end'); }
+          } else if (e.key === 'ArrowDown') {
+            e.preventDefault();
+            if (loc.index < loc.list.length - 1) {
+              focusBlock(loc.list[loc.index + 1].id, 'start');
+            } else {
+              var nb = { id: uid('b'), type: 'text', text: '', createdAt: Date.now() };
+              loc.list.push(nb);
+              saveState();
+              renderEditor({ blockId: nb.id, caret: 0 });
+            }
+          } else if (e.key === 'Enter') {
+            e.preventDefault();
+            var nb2 = { id: uid('b'), type: 'text', text: '', createdAt: Date.now() };
+            loc.list.splice(loc.index + 1, 0, nb2);
+            saveState();
+            renderEditor({ blockId: nb2.id, caret: 0 });
+          } else if (e.key === 'Backspace' || e.key === 'Delete') {
+            e.preventDefault();
+            pushUndo(doc, 'Delete HTML widget', false);
+            loc.list.splice(loc.index, 1);
+            if (loc.list.length === 0) {
+              loc.list.push({ id: uid('b'), type: 'text', text: '', createdAt: Date.now() });
+            }
+            saveState();
+            renderEditor({ blockId: loc.list[Math.max(0, loc.index - 1)].id, caret: 'end' });
+          }
+        });
+
+        return wrap;
+      }
+
       function buildTextBlock(block, idx, tab) {
         var wrap = document.createElement('div');
         var info = classifyTextBlock(block.text);
@@ -3055,7 +3240,7 @@
             else if (typeof caret === 'number') { pos = Math.max(0, Math.min(ta.value.length, caret)); }
             try { ta.setSelectionRange(pos, pos); } catch (e) {}
           }
-        } else if (block.type === 'math' || block.type === 'graph') {
+        } else if (block.type === 'math' || block.type === 'graph' || block.type === 'html') {
           focusedBlockId = null;
           var focusEl = document.querySelector('[data-block-id="' + block.id + '"]');
           if (focusEl) { focusEl.focus(); }
@@ -3298,6 +3483,9 @@
               return (s.label ? s.label + ': ' : '') + (s.fn ? 'y=' + s.fn : ((s.points || []).length + ' pts'));
             }).join('; ');
             out.push(pad + '[' + b.id + '] (2d graph "' + (b.title || '') + '", x=[' + b.xMin + ',' + b.xMax + '], y=[' + b.yMin + ',' + b.yMax + ']): ' + sDesc);
+          } else if (b.type === 'html') {
+            var preview = String(b.html || '').replace(/\s+/g, ' ').slice(0, 180);
+            out.push(pad + '[' + b.id + '] (html widget "' + (b.title || '') + '"): ' + preview);
           }
         });
         return out;
@@ -3387,11 +3575,13 @@
           '- {"type": "tabs", "tabs": [{"title": "Tab 1", "blocks": [BLOCK, ...]}, {"title": "Tab 2", "blocks": [BLOCK, ...]}]}  (inline tab widget right inside the document, like tables! Each tab holds blocks: text, math, table, code)',
           '- {"type": "details", "summary": "Section Title", "open": false, "blocks": [BLOCK, ...]}  (collapsible HTML <details><summary> section! Holds blocks: text, math, table, code, tabs, graph)',
           '- {"type": "graph", "title": "Title", "xLabel": "x", "yLabel": "y", "xMin": -5, "xMax": 5, "yMin": -1, "yMax": 2, "series": [{"label": "Sigmoid", "fn": "1/(1+exp(-x))", "style": "solid"}, {"label": "Points", "points": [[-2,0],[0,1]], "kind": "scatter"}], "annotations": [{"x": 0, "y": 0.5, "label": "(0, 0.5)"}]}  (2D SVG plot! fn supports x, + - * / ^, sin/cos/tan/tanh/exp/log/ln/sqrt/abs/min/max/pi/e/sigmoid/relu/softplus/gelu/erf; kind is "line"|"scatter"|"line+scatter"; style is "solid"|"dashed"|"dotted"; yMin/yMax optional)',
+          '- {"type": "html", "title": "Optional short label", "html": "<div ...>...</div>"}  (escape-hatch for custom diagrams, SVG architecture drawings, flowcharts, annotated matrices, or small interactive <script> widgets that do not fit structured blocks; MUST use E-ink monochrome/grayscale palette #fff/#f4f4f4/#eaeaea/#ccc/#555/#111, no heavy drop shadows, max-width 100%)',
           '- {"type": "code", "lang": "python", "code": "..."}',
           '',
           'IMPORTANT RULES FOR EDITS:',
           '- ALWAYS remove or replace the trigger block ([' + triggerBlockId + ']) so the user\'s command line does not remain in the notes.',
           '- Prefer targeted replace/insert_after/delete ops over replace_tab whenever possible so concurrent user typing elsewhere in the document is preserved.',
+          '- Always prefer structured blocks (math, table, tabs, details, graph, code) when they fit. Use "html" only for custom diagrams, flowcharts, matrices, or interactive widgets.',
           '- When asked to make tabs or put content into tabs (e.g. "make tabs for intuition and math", "put this into tabs"), insert an inline {"type": "tabs", "tabs": [...]} block right in the document using replace or insert_after.',
           '- When asked to make a collapsible section, dropdown, toggle, or details/summary (e.g. "put this proof in a collapsible section"), insert a {"type": "details", "summary": "...", "open": false, "blocks": [...]} block.',
           '- When asked to graph/plot a function, curve, distribution, or 2D data (e.g. "graph sigmoid and relu", "plot cross entropy loss"), insert ONLY a {"type": "graph", ...} block with no extra filler text unless asked.',
@@ -3549,6 +3739,15 @@
               grid: b.grid !== false,
               series: normSeries,
               annotations: normAnn,
+              createdAt: now
+            };
+          }
+          if (b.type === 'html') {
+            return {
+              id: uid('b'),
+              type: 'html',
+              title: b.title ? String(b.title) : '',
+              html: String(b.html || b.content || ''),
               createdAt: now
             };
           }
