@@ -1096,16 +1096,32 @@ function getBackendBtnHtml(backend, extraCls) {
   '</button>';
 }
 
-function formatPriorTurnsForAgy(turns, count) {
+function formatPriorTurnsForAgy(turns, count, onlySinceLastAgy) {
+  var startIdx = 0;
+  if (onlySinceLastAgy) {
+    var lastAgy = -1;
+    for (var j = count - 1; j >= 0; j--) {
+      if (turns[j] && !turns[j].isError && turns[j].backend === 'agy') {
+        lastAgy = j;
+        break;
+      }
+    }
+    startIdx = lastAgy + 1;
+  }
   var lines = [];
-  for (var i = 0; i < count; i++) {
+  for (var i = startIdx; i < count; i++) {
     var t = turns[i];
     if (t && !t.isError) {
+      if (onlySinceLastAgy && t.backend !== 'gemini') { continue; }
       lines.push('User: ' + t.q);
-      lines.push('Assistant: ' + t.a);
+      lines.push((t.backend === 'gemini' ? 'Gemini' : 'Assistant') + ': ' + t.a);
     }
   }
-  return lines.length ? ('\n\n=== PRIOR CONVERSATION ===\n' + lines.join('\n')) : '';
+  if (!lines.length) { return ''; }
+  var hdr = onlySinceLastAgy
+    ? '=== INTERVENING GEMINI TURNS (while user switched backends) ==='
+    : '=== PRIOR CONVERSATION ===';
+  return '\n\n' + hdr + '\n' + lines.join('\n');
 }
 
 function getDockInlineSvg() {

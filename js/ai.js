@@ -570,7 +570,7 @@ function handleAiResult(docId, tabId, triggerBlockId, reqId, reqStartTime, promp
       var qaBlock = {
         id: uid('b'),
         type: 'qa',
-        turns: [{ q: promptText, a: parsed.answer || '', sources: displaySources }],
+        turns: [{ q: promptText, a: parsed.answer || '', sources: displaySources, backend: backend === 'agy' ? 'agy' : 'gemini' }],
         pageIdx: 0,
         backend: backend === 'agy' ? 'agy' : 'gemini',
         agyConvId: agyConvId || '',
@@ -1340,7 +1340,7 @@ function runQaFollowup(opts) {
   var reqP;
   if (useAgy) {
     var toolLog = [];
-    var priorCtx = opts.agyConvId ? '' : formatPriorTurnsForAgy(turns, pendingIdx);
+    var priorCtx = formatPriorTurnsForAgy(turns, pendingIdx, Boolean(opts.agyConvId));
     var agyPrompt = popupSys + priorCtx + '\n\n=== USER FOLLOW-UP ===\n' + q;
     reqP = callAgyBridge(agyPrompt, opts.agyConvId || '', function (toolName, detail) {
       toolLog.push('- `' + toolName + '`' + (detail ? (' ' + detail) : ''));
@@ -1377,7 +1377,8 @@ function runQaFollowup(opts) {
         turns[pendingIdx] = {
           q: q,
           a: '**Edited:** ' + editSummary + ' *(Ctrl+Z to undo)*',
-          sources: res.sources || []
+          sources: res.sources || [],
+          backend: useAgy ? 'agy' : 'gemini'
         };
       }
       if (opts.onEdit) { opts.onEdit(editSummary); }
@@ -1393,7 +1394,7 @@ function runQaFollowup(opts) {
         showStatus('Saved ' + persisted.addedCount + ' source(s) to doc', false, 3000);
       }
       if (turns[pendingIdx]) {
-        turns[pendingIdx] = { q: q, a: ansText, sources: persisted.displaySources };
+        turns[pendingIdx] = { q: q, a: ansText, sources: persisted.displaySources, backend: useAgy ? 'agy' : 'gemini' };
       }
     }
   }).catch(function (err) {
@@ -1460,7 +1461,7 @@ function openGeminiPopupWithAnswer(q, a, sources, backend, agyConvId) {
     popupBackend = 'gemini';
     popupAgyConvId = '';
   }
-  geminiChatTurns.push({ q: q, a: a, sources: sources || [] });
+  geminiChatTurns.push({ q: q, a: a, sources: sources || [], backend: backend === 'agy' ? 'agy' : 'gemini' });
   geminiPageIdx = geminiChatTurns.length - 1;
   var ov = document.getElementById('gemini-ask-overlay');
   if (ov) { ov.classList.add('open'); }
