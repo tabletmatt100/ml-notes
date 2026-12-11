@@ -141,6 +141,7 @@ var statusClearTimer = null;
 
 /* Gemini / agy Popup state */
 var geminiChatTurns = [];
+var geminiQueuedPrompts = [];
 var geminiPageIdx = 0;
 var geminiBusy = false;
 var geminiIsMinimized = false;

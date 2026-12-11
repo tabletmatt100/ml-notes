@@ -1506,6 +1506,53 @@ a.source-item-title:hover {
   text-decoration: underline;
 }
 
+.gemini-queued-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-bottom: 6px;
+}
+
+.gemini-queued-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
+  background: #f4f4f4;
+  border-radius: 4px;
+  font-family: var(--font-ui);
+  font-size: 13px;
+  color: #444444;
+}
+
+.gemini-queued-tag {
+  font-size: 11px;
+  font-weight: 600;
+  color: #666666;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  flex-shrink: 0;
+}
+
+.gemini-queued-text {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.gemini-queued-cancel {
+  border: none;
+  background: transparent;
+  color: #666666;
+  font-size: 15px;
+  line-height: 1;
+  padding: 2px 4px;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
 .gemini-ask-form {
   display: flex;
   gap: 6px;

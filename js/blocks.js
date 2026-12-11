@@ -1124,6 +1124,39 @@ function formatPriorTurnsForAgy(turns, count, onlySinceLastAgy) {
   return '\n\n' + hdr + '\n' + lines.join('\n');
 }
 
+function renderQueuedList(container, queue, onCancel) {
+  if (!container) { return; }
+  if (!Array.isArray(queue) || queue.length === 0) {
+    container.innerHTML = '';
+    container.style.display = 'none';
+    return;
+  }
+  container.style.display = 'flex';
+  container.innerHTML = '';
+  queue.forEach(function (item, idx) {
+    var row = document.createElement('div');
+    row.className = 'gemini-queued-item';
+    var tag = document.createElement('span');
+    tag.className = 'gemini-queued-tag';
+    tag.textContent = queue.length > 1 ? ('Queued ' + (idx + 1)) : 'Queued';
+    var txt = document.createElement('span');
+    txt.className = 'gemini-queued-text';
+    txt.textContent = String(item.q || '').replace(/\s+/g, ' ');
+    var btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'gemini-queued-cancel';
+    btn.setAttribute('aria-label', 'Remove queued message');
+    btn.textContent = '×';
+    btn.addEventListener('click', function () {
+      if (onCancel) { onCancel(idx); }
+    });
+    row.appendChild(tag);
+    row.appendChild(txt);
+    row.appendChild(btn);
+    container.appendChild(row);
+  });
+}
+
 function getDockInlineSvg() {
   return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="square" stroke-linejoin="miter" aria-hidden="true">' +
     '<path d="M12 4v11"></path><polyline points="7 11 12 16 17 11"></polyline><line x1="5" y1="20" x2="19" y2="20"></line>' +
@@ -1243,6 +1276,11 @@ function buildQaBlock(block, idx, tab) {
   var msgBox = document.createElement('div');
   msgBox.className = 'gemini-ask-messages has-turns';
 
+  var queueBox = document.createElement('div');
+  queueBox.className = 'gemini-queued-list';
+  queueBox.style.display = 'none';
+  var queuedPrompts = [];
+
   var form = document.createElement('form');
   form.className = 'gemini-ask-form';
 
@@ -1271,8 +1309,17 @@ function buildQaBlock(block, idx, tab) {
 
   box.appendChild(nav);
   box.appendChild(msgBox);
+  box.appendChild(queueBox);
   box.appendChild(form);
   wrap.appendChild(box);
+
+  function renderQaQueue() {
+    renderQueuedList(queueBox, queuedPrompts, function (qIdx) {
+      queuedPrompts.splice(qIdx, 1);
+      renderQaQueue();
+      inp.focus();
+    });
+  }
 
   function removeThisQaBlock() {
     var doc = getActiveDoc();
@@ -1409,12 +1456,20 @@ function buildQaBlock(block, idx, tab) {
     }
   });
 
-  form.addEventListener('submit', function (e) {
-    e.preventDefault();
-    if (isBusy) { return; }
-    var q = inp.value.trim();
+  function submitQaPrompt(overrideItem) {
+    var q = overrideItem ? String(overrideItem.q || '').trim() : inp.value.trim();
     if (!q) { return; }
-    var useAgy = block.backend === 'agy';
+    var useAgy = overrideItem ? (overrideItem.backend === 'agy') : (block.backend === 'agy');
+    if (isBusy) {
+      if (!overrideItem) {
+        queuedPrompts.push({ q: q, backend: useAgy ? 'agy' : 'gemini' });
+        inp.value = '';
+        resizeQaInput();
+        renderQaQueue();
+        inp.focus();
+      }
+      return;
+    }
     var apiKey = '';
     if (!useAgy) {
       apiKey = getGeminiApiKey();
@@ -1425,12 +1480,13 @@ function buildQaBlock(block, idx, tab) {
         setGeminiApiKey(apiKey);
       }
     }
-    inp.value = '';
-    resizeQaInput();
+    if (!overrideItem) {
+      inp.value = '';
+      resizeQaInput();
+    }
     var pendingIdx = block.turns.push({ q: q, a: useAgy ? 'Thinking (agy)...' : 'Thinking...', sources: [] }) - 1;
     block.pageIdx = pendingIdx;
     isBusy = true;
-    sendBtn.disabled = true;
     renderQaTurn();
 
     var doc = getActiveDoc();
@@ -1449,10 +1505,20 @@ function buildQaBlock(block, idx, tab) {
     }).then(function () {
       saveState();
       isBusy = false;
-      sendBtn.disabled = false;
       renderQaTurn();
-      inp.focus();
+      if (queuedPrompts.length > 0 && findBlockLoc(getActiveTab(), block.id)) {
+        var nextItem = queuedPrompts.shift();
+        renderQaQueue();
+        submitQaPrompt(nextItem);
+      } else {
+        inp.focus();
+      }
     });
+  }
+
+  form.addEventListener('submit', function (e) {
+    e.preventDefault();
+    submitQaPrompt(null);
   });
 
   return wrap;

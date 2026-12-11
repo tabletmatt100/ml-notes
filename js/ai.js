@@ -1486,24 +1486,44 @@ function closeGeminiPopup() {
   }
   geminiIsMinimized = false;
   geminiChatTurns = [];
+  geminiQueuedPrompts = [];
   geminiPageIdx = 0;
   popupBackend = 'gemini';
   popupAgyConvId = '';
   renderGeminiMessages();
+  renderPopupQueue();
   updateGeminiSizeButtons();
   if (ov) { ov.classList.remove('open'); }
   restoreEditorFocus();
 }
 
-function submitPopupFollowup() {
-  if (geminiBusy) { return; }
+function renderPopupQueue() {
+  renderQueuedList(document.getElementById('gemini-queued-list'), geminiQueuedPrompts, function (idx) {
+    geminiQueuedPrompts.splice(idx, 1);
+    renderPopupQueue();
+    var inp = document.getElementById('gemini-ask-input');
+    if (inp) { inp.focus(); }
+  });
+}
+
+function submitPopupFollowup(overrideItem) {
   var inp = document.getElementById('gemini-ask-input');
-  var sendBtn = document.getElementById('gemini-ask-send');
-  if (!inp) { return; }
-  var q = inp.value.trim();
+  if (!inp && !overrideItem) { return; }
+  var q = overrideItem ? String(overrideItem.q || '').trim() : inp.value.trim();
   if (!q) { return; }
 
-  var useAgy = popupBackend === 'agy';
+  var useAgy = overrideItem ? (overrideItem.backend === 'agy') : (popupBackend === 'agy');
+  if (geminiBusy) {
+    if (!overrideItem) {
+      geminiQueuedPrompts.push({ q: q, backend: useAgy ? 'agy' : 'gemini' });
+      inp.value = '';
+      inp.style.height = '';
+      renderPopupQueue();
+      inp.focus();
+    }
+    return;
+  }
+
   var apiKey = '';
   if (!useAgy || q.toLowerCase() === '/key') {
     apiKey = getGeminiApiKey();
@@ -1513,18 +1533,19 @@ function submitPopupFollowup() {
       apiKey = entered.trim();
       setGeminiApiKey(apiKey);
       if (q.toLowerCase() === '/key') {
-        inp.value = '';
+        if (inp) { inp.value = ''; inp.style.height = ''; }
         return;
       }
     }
   }
 
-  inp.value = '';
-  inp.style.height = '';
+  if (!overrideItem && inp) {
+    inp.value = '';
+    inp.style.height = '';
+  }
   var pendingIdx = geminiChatTurns.push({ q: q, a: useAgy ? 'Thinking (agy)...' : 'Thinking...' }) - 1;
   geminiPageIdx = pendingIdx;
   geminiBusy = true;
-  if (sendBtn) { sendBtn.disabled = true; }
   renderGeminiMessages();
 
   var doc = getActiveDoc();
@@ -1550,9 +1571,14 @@ function submitPopupFollowup() {
     }
   }).then(function () {
     geminiBusy = false;
-    if (sendBtn) { sendBtn.disabled = false; }
     renderGeminiMessages();
-    if (isGeminiPopupOpen() && inp) { inp.focus(); }
+    if (isGeminiPopupOpen() && geminiQueuedPrompts.length > 0) {
+      var nextItem = geminiQueuedPrompts.shift();
+      renderPopupQueue();
+      submitPopupFollowup(nextItem);
+    } else if (isGeminiPopupOpen() && inp) {
+      inp.focus();
+    }
   });
 }
 
