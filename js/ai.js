@@ -245,14 +245,16 @@ function triggerAiFromBlock(triggerBlock, promptText, backend) {
     '',
     'TOOLS:',
     isAgy
-      ? '- You are running via local agy and have `search_web` and file reading tools. Use tools SPARINGLY—answer directly from knowledge for standard ML/math concepts and formatting edits, and only call `search_web` (at most 1-2 targeted queries) when genuinely unsure about a niche paper, architecture, or exact equation. Do NOT create or edit files on disk—return your result strictly as JSON below.\n- Whenever you find a useful paper, article URL, or key technical facts via search/reading, ALSO include an optional `"save_sources": [{"title": "Short title", "url": "https://...", "summary": "Compact key facts/formulas"}]` array in your JSON response so the document saves it for fast Gemini (`;`) to reference later! If the user ONLY asks you to find/attach a source (e.g. "find the LongT5 paper"), you may return `{"action": "save_sources", "summary": "Saved LongT5 paper", "save_sources": [...]}` (or include it alongside "answer").'
+      ? '- You are running via local agy and have `search_web` and file reading tools. Use tools SPARINGLY—answer directly from knowledge for standard ML/math concepts and formatting edits, and only call `search_web` (at most 1-2 targeted queries) when genuinely unsure about a niche paper, architecture, or exact equation. Do NOT create or edit files on disk—return your result strictly as JSON below.\n- SAVE SOURCES PROACTIVELY: Whenever you search for a paper/article OR discuss any specific paper, architecture, blog post, or official doc whose canonical URL you know (e.g. `https://arxiv.org/abs/...`, docs, or blog URL), ALWAYS include `"save_sources": [{"title": "Short title", "url": "https://...", "summary": "Compact key facts/formulas"}]` in your JSON response (unless that exact URL is already in ATTACHED REFERENCE SOURCES). This lets fast Gemini (`;`) read and reference it later. If the user ONLY asks you to find/attach a source, return `{"action": "save_sources", "summary": "Saved <title>", "save_sources": [...]}`.'
       : '- You have URL Context enabled: read any URL in the prompt OR in ATTACHED REFERENCE SOURCES above whenever relevant. If you are not sure about a niche paper or formula and no URL/source is attached, say so honestly instead of guessing.',
     '- Your final output MUST STILL be ONLY valid JSON matching the schemas below (no markdown fences, no text outside JSON).',
     '',
     'OUTPUT STRICT JSON ONLY (no markdown fences, no commentary outside JSON):',
     '',
     'For a QUESTION:',
-    '{"action": "answer", "answer": "Concise, direct plain-English answer. Use $...$ or $$...$$ for LaTeX math. Easy to scan on E-ink."}',
+    isAgy
+      ? '{"action": "answer", "answer": "Concise, direct plain-English answer with $...$ / $$...$$ LaTeX. Easy to scan on E-ink.", "save_sources": [{"title": "Paper/Doc Title", "url": "https://...", "summary": "Key facts/formulas"}]}  (omit save_sources only if no relevant paper/doc URL applies or it is already attached)'
+      : '{"action": "answer", "answer": "Concise, direct plain-English answer. Use $...$ or $$...$$ for LaTeX math. Easy to scan on E-ink."}',
     '',
     'For an EDIT:',
     '{',
@@ -1258,7 +1260,7 @@ function buildPopupSystemPrompt(isAgy, doc, tab) {
     '',
     'TOOLS & RULES:',
     isAgy
-      ? '- Use tools SPARINGLY—only call search_web if genuinely unsure about a niche paper or exact formula. Do NOT create or edit files on disk.\n- IMPORTANT: Whenever you look up a paper, article, or URL via search_web (or cite a direct paper URL like https://arxiv.org/abs/...), ALWAYS include "save_sources": [{"title": "Short title", "url": "https://...", "summary": "Compact key facts/formulas"}] in your JSON response so fast Gemini (;) can reference and read it later via urlContext.'
+      ? '- Use tools SPARINGLY—only call search_web if genuinely unsure about a niche paper or exact formula. Do NOT create or edit files on disk.\n- SAVE SOURCES PROACTIVELY: Whenever you use search_web OR discuss any specific paper, method, or doc whose canonical URL you know (e.g. https://arxiv.org/abs/...), ALWAYS include "save_sources": [{"title": "Short title", "url": "https://...", "summary": "Compact key facts/formulas"}] in your JSON response (unless already in ATTACHED REFERENCE SOURCES) so fast Gemini (;) can read it later via urlContext.'
       : '- You have URL Context enabled—read any URL in the prompt or ATTACHED REFERENCE SOURCES when helpful.',
     '- Output STRICT JSON ONLY (no markdown fences, no commentary outside JSON). Escape LaTeX backslashes properly for JSON (e.g. "\\\\frac{1}{\\\\sqrt{d_k}}").',
     '',
@@ -1344,7 +1346,10 @@ function runQaFollowup(opts) {
   if (useAgy) {
     var toolLog = [];
     var priorCtx = formatPriorTurnsForAgy(turns, pendingIdx, Boolean(opts.agyConvId));
-    var agyPrompt = popupSys + priorCtx + '\n\n=== USER FOLLOW-UP ===\n' + q;
+    var agyPrompt = opts.agyConvId
+      ? ('Return strict JSON only (same schema: action="answer" or "edit"; proactively include "save_sources": [{"title","url","summary"}] for any paper/URL discussed or searched).\n\n' +
+          serializeTabForAi(doc, tab) + priorCtx + '\n\n=== USER FOLLOW-UP ===\n' + q)
+      : (popupSys + priorCtx + '\n\n=== USER FOLLOW-UP ===\n' + q);
     reqP = callAgyBridge(agyPrompt, opts.agyConvId || '', function (toolName, detail) {
       toolLog.push('- `' + toolName + '`' + (detail ? (' ' + detail) : ''));
       if (turns[pendingIdx]) {

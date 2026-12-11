@@ -52,6 +52,7 @@ def stream_agy(prompt: str, cwd: str, conv_id: str = "", model: str = "", emit=N
         "auto",
         "--model",
         chosen_model,
+        "--disable-slash-commands",
     ]
     if conv_id:
         cmd.extend(["--resume", conv_id])
