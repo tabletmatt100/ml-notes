@@ -1651,6 +1651,7 @@
             (t.blocks || []).forEach(function (b) {
               delete b.pendingAi;
               delete b.pendingBackend;
+              delete b.pendingStatus;
               if (b.type === 'tabs' && Array.isArray(b.tabs)) {
                 b.tabs.forEach(function (sub) {
                   (sub.blocks || []).forEach(function (sb) {
@@ -3070,7 +3071,7 @@
           txtSpan.textContent = block.text;
           var badge = document.createElement('span');
           badge.className = 'pending-badge';
-          badge.textContent = block.pendingBackend === 'agy' ? 'agy...' : 'Gemini...';
+          badge.textContent = block.pendingStatus || (block.pendingBackend === 'agy' ? 'agy...' : 'Gemini...');
           wrap.appendChild(txtSpan);
           wrap.appendChild(badge);
           return wrap;
@@ -3819,24 +3820,87 @@
         return lines.join('\n');
       }
 
-      function callAgyBridge(prompt, convId) {
+      function formatToolBadge(toolName, detail) {
+        var name = toolName || 'tool';
+        if (!detail) { return name; }
+        var shortDetail = detail.length > 36 ? (detail.slice(0, 35) + '…') : detail;
+        return name + ': ' + shortDetail;
+      }
+
+      function callAgyBridge(prompt, convId, onTool) {
         return fetch(AGY_BRIDGE_BASE + '/api/agy', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             prompt: prompt,
-            conversation_id: convId || ''
+            conversation_id: convId || '',
+            stream: true
           })
         }).then(function (res) {
-          return res.json().catch(function () { return {}; }).then(function (data) {
-            if (!res.ok) {
+          if (!res.ok) {
+            return res.json().catch(function () { return {}; }).then(function (data) {
               throw new Error((data && data.error) || ('agy bridge HTTP ' + res.status));
-            }
-            if (!data || !data.text) {
-              throw new Error('Empty response from agy');
-            }
-            return { text: data.text, conversationId: data.conversation_id || '', sources: [] };
-          });
+            });
+          }
+          var ctype = (res.headers.get('content-type') || '').toLowerCase();
+          if (ctype.indexOf('ndjson') === -1 || !res.body || !res.body.getReader) {
+            return res.json().then(function (data) {
+              if (!data || !data.text) { throw new Error('Empty response from agy'); }
+              return { text: data.text, conversationId: data.conversation_id || '', sources: [] };
+            });
+          }
+
+          var reader = res.body.getReader();
+          var decoder = new TextDecoder();
+          var buf = '';
+          var finalResult = null;
+
+          function pump() {
+            return reader.read().then(function (chunk) {
+              if (chunk.value) {
+                buf += decoder.decode(chunk.value, { stream: !chunk.done });
+                var lines = buf.split('\n');
+                buf = lines.pop();
+                lines.forEach(function (ln) {
+                  var trimmed = ln.trim();
+                  if (!trimmed) { return; }
+                  try {
+                    var ev = JSON.parse(trimmed);
+                    if (ev.event === 'tool' && typeof onTool === 'function') {
+                      onTool(ev.tool_name || 'tool', ev.detail || '');
+                    } else if (ev.event === 'done') {
+                      finalResult = { text: ev.text || '', conversationId: ev.conversation_id || '', sources: [] };
+                    } else if (ev.event === 'error') {
+                      throw new Error(ev.error || 'agy error');
+                    }
+                  } catch (parseErr) {
+                    if (parseErr && parseErr.message && parseErr.message !== 'Unexpected end of JSON input') {
+                      if (/agy|error/i.test(parseErr.message)) { throw parseErr; }
+                    }
+                  }
+                });
+              }
+              if (chunk.done) {
+                if (buf.trim()) {
+                  try {
+                    var lastEv = JSON.parse(buf.trim());
+                    if (lastEv.event === 'done') {
+                      finalResult = { text: lastEv.text || '', conversationId: lastEv.conversation_id || '', sources: [] };
+                    } else if (lastEv.event === 'error') {
+                      throw new Error(lastEv.error || 'agy error');
+                    }
+                  } catch (e2) {}
+                }
+                if (!finalResult || !finalResult.text) {
+                  throw new Error('Empty response from agy');
+                }
+                return finalResult;
+              }
+              return pump();
+            });
+          }
+
+          return pump();
         }).catch(function (err) {
           if (err && /failed to fetch|networkerror/i.test(err.message || '')) {
             throw new Error('Cannot reach local agy bridge (127.0.0.1:8766). Run ~/ml-notes/ensure-bridge.sh start');
@@ -3903,7 +3967,7 @@
           '',
           'TOOLS:',
           isAgy
-            ? '- You are running via local agy and have web search (`search_web`) and file reading tools. Use `search_web` to verify niche ML papers, architectures, or exact equations (like LongT5 Transient Global Attention) instead of guessing. Do NOT create or edit files on disk—return your result strictly as JSON below.'
+            ? '- You are running via local agy and have `search_web` and file reading tools. Use tools SPARINGLY—answer directly from knowledge for standard ML/math concepts and formatting edits, and only call `search_web` (at most 1-2 targeted queries) when genuinely unsure about a niche paper, architecture, or exact equation. Do NOT create or edit files on disk—return your result strictly as JSON below.'
             : '- You have URL Context enabled: if the user includes a URL (like an arXiv link or article), read it directly. If you are not sure about a niche paper or formula and no URL was provided, say so honestly instead of guessing.',
           '- Your final output MUST STILL be ONLY valid JSON matching the schemas below (no markdown fences, no text outside JSON).',
           '',
@@ -3950,7 +4014,13 @@
         var userMsg = fullContext + '\n\n=== TRIGGER ===\nTrigger Block ID: ' + triggerBlockId + '\nUser Prompt: ' + promptText;
 
         var reqPromise = isAgy
-          ? callAgyBridge(sysPrompt + '\n\n' + userMsg, '')
+          ? callAgyBridge(sysPrompt + '\n\n' + userMsg, '', function (toolName, detail) {
+              var badgeText = 'agy · ' + formatToolBadge(toolName, detail);
+              triggerBlock.pendingStatus = badgeText;
+              var badgeEl = document.querySelector('[data-block-id="' + triggerBlockId + '"] .pending-badge');
+              if (badgeEl) { badgeEl.textContent = badgeText; }
+              showStatus(badgeText, true);
+            })
           : callGeminiGenerate(GEMINI_MODEL_PRIMARY, apiKey, sysPrompt, [{ role: 'user', parts: [{ text: userMsg }] }], 1, { useTools: true, jsonMode: true });
 
         reqPromise
@@ -3986,6 +4056,8 @@
         var loc = findBlockLoc(tab, triggerBlockId);
         if (loc && loc.block && loc.block.pendingAi === reqId) {
           delete loc.block.pendingAi;
+          delete loc.block.pendingBackend;
+          delete loc.block.pendingStatus;
           saveState();
           if (doc.id === state.activeDocId && tab.id === doc.activeTabId) {
             rerenderPreservingFocus();
@@ -4813,13 +4885,21 @@
 
         var followupPromise;
         if (useAgy) {
+          var toolLog = [];
           var agyPrompt =
-            'Follow-up question from the user in their ML notes popup (reply concisely in plain English with $...$ LaTeX; use search_web if needed; do NOT edit files on disk; reply in normal markdown, NOT JSON):\n\n' +
+            'Follow-up question from the user in their ML notes popup (reply concisely in plain English with $...$ LaTeX; use tools SPARINGLY—only call search_web if genuinely unsure about a niche paper or exact formula; do NOT edit files on disk; reply in normal markdown, NOT JSON):\n\n' +
             q;
           if (!popupAgyConvId) {
             agyPrompt = serializeTabForAi(doc, tab) + '\n\n' + agyPrompt;
           }
-          followupPromise = callAgyBridge(agyPrompt, popupAgyConvId).then(function (res) {
+          followupPromise = callAgyBridge(agyPrompt, popupAgyConvId, function (toolName, detail) {
+            var entry = '- `' + toolName + '`' + (detail ? (' ' + detail) : '');
+            toolLog.push(entry);
+            if (geminiChatTurns[pendingIdx]) {
+              geminiChatTurns[pendingIdx].a = 'Thinking (agy)...\n\n' + toolLog.join('\n');
+              renderGeminiMessages();
+            }
+          }).then(function (res) {
             if (res.conversationId) { popupAgyConvId = res.conversationId; }
             return res;
           });
