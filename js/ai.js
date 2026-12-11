@@ -579,7 +579,11 @@ function handleAiResult(docId, tabId, triggerBlockId, reqId, reqStartTime, promp
       }
       saveState();
       if (doc.id === state.activeDocId && tab.id === doc.activeTabId) {
-        rerenderPreservingFocus();
+        renderEditor({ blockId: qaBlock.id, caret: 'end' });
+        var qaEl = document.querySelector('[data-block-id="' + qaBlock.id + '"]');
+        if (qaEl && qaEl.scrollIntoView) {
+          qaEl.scrollIntoView({ block: 'nearest' });
+        }
       }
       if (savedSourceCount > 0) {
         showStatus('Saved ' + savedSourceCount + ' source(s) to doc', false, 3200);

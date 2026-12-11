@@ -2,6 +2,9 @@
 """Local HTTP/NDJSON bridge between ml-notes and the local `agy` CLI.
 
 Serves ml-notes static files and exposes POST /api/agy on 127.0.0.1:8766.
+Keeps a pre-warmed idle `agy` stream-json worker plus an LRU cache of live
+conversation workers so both new prompts and follow-ups skip cold startup.
+
 Usage:
     python3 bridge.py [--host 127.0.0.1] [--port 8766] [--cwd /path]
 """
@@ -9,16 +12,23 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import atexit
 import json
 import mimetypes
+import signal
 import subprocess
 import sys
+import threading
+import time
+from collections import OrderedDict
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import unquote, urlparse
 
 APP_DIR = Path(__file__).resolve().parent
 DEFAULT_AGY_MODEL = "gemini-4-hydrogen-low"
+MAX_WARM_CONVS = 4
+CONV_IDLE_TTL_SEC = 600.0
 
 
 def extract_tool_detail(tool_info: dict | None) -> str:
@@ -40,113 +50,281 @@ def extract_tool_detail(tool_info: dict | None) -> str:
     return ""
 
 
-def stream_agy(prompt: str, cwd: str, conv_id: str = "", model: str = "", emit=None) -> dict:
-    chosen_model = model or DEFAULT_AGY_MODEL
-    cmd = [
-        "agy",
-        "--input-format",
-        "stream-json",
-        "--output-format",
-        "stream-json",
-        "--mode",
-        "auto",
-        "--model",
-        chosen_model,
-        "--disable-slash-commands",
-    ]
-    if conv_id:
-        cmd.extend(["--resume", conv_id])
+class AgyWorker:
+    """Persistent `agy --input-format stream-json --output-format stream-json` process."""
 
-    proc = subprocess.Popen(
-        cmd,
-        cwd=cwd,
-        stdin=subprocess.PIPE,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        text=True,
-        bufsize=1,
-    )
+    def __init__(self, cwd: str, model: str, resume_conv_id: str = "") -> None:
+        self.cwd = cwd
+        self.model = model
+        self.conv_id = resume_conv_id
+        self.last_used = time.monotonic()
+        self.lock = threading.Lock()
+        self._closed = False
 
-    assert proc.stdin is not None
-    assert proc.stdout is not None
+        cmd = [
+            "agy",
+            "--input-format",
+            "stream-json",
+            "--output-format",
+            "stream-json",
+            "--mode",
+            "auto",
+            "--model",
+            model,
+            "--disable-slash-commands",
+        ]
+        if resume_conv_id:
+            cmd.extend(["--resume", resume_conv_id])
 
-    user_msg = {"event": "user", "message": {"content": prompt}}
-    proc.stdin.write(json.dumps(user_msg, ensure_ascii=False) + "\n")
-    proc.stdin.flush()
+        self.proc = subprocess.Popen(
+            cmd,
+            cwd=cwd,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            bufsize=1,
+        )
 
-    final_conv_id = conv_id
-    final_response = ""
-    fallback_chunks: list[str] = []
-    seen_tools: set[tuple[int | None, str, str]] = set()
+    def is_alive(self) -> bool:
+        return not self._closed and self.proc.poll() is None
 
-    try:
-        for line in proc.stdout:
-            line = line.strip()
-            if not line or not line.startswith("{"):
-                continue
+    def send_turn(self, prompt: str, emit=None) -> dict:
+        with self.lock:
+            if not self.is_alive():
+                raise RuntimeError("agy worker process is not running")
+            assert self.proc.stdin is not None
+            assert self.proc.stdout is not None
+
+            user_msg = {"event": "user", "message": {"content": prompt}}
             try:
-                obj = json.loads(line)
-            except json.JSONDecodeError:
-                continue
+                self.proc.stdin.write(json.dumps(user_msg, ensure_ascii=False) + "\n")
+                self.proc.stdin.flush()
+            except OSError as exc:
+                self.close()
+                raise RuntimeError(f"Failed writing to agy worker: {exc}") from exc
 
-            ev = obj.get("event", "")
-            if ev == "init":
-                cid = obj.get("conversation_id", "")
-                if cid:
-                    final_conv_id = cid
-            elif ev == "step_update":
-                su = obj.get("step_update") or {}
-                cid = su.get("conversation_id", "")
-                if cid:
-                    final_conv_id = cid
-                if su.get("text_delta"):
-                    fallback_chunks.append(su["text_delta"])
+            final_conv_id = self.conv_id
+            final_response = ""
+            fallback_chunks: list[str] = []
+            seen_tools: set[tuple[int | None, str, str]] = set()
+            got_result = False
+            result_error = ""
 
-                tool_name = (su.get("tool_name") or "").strip()
-                step_type = (su.get("step_type") or "").strip()
-                if emit and (tool_name or step_type == "tool"):
-                    detail = extract_tool_detail(su.get("tool_info"))
-                    step_idx = su.get("step_index")
-                    key = (step_idx, tool_name or "tool", detail)
-                    if key not in seen_tools:
-                        seen_tools.add(key)
-                        emit({
-                            "event": "tool",
-                            "tool_name": tool_name or "tool",
-                            "detail": detail,
-                            "state": su.get("state", ""),
-                        })
-            elif ev == "result":
-                res = obj.get("result") or {}
-                cid = res.get("conversation_id", "")
-                if cid:
-                    final_conv_id = cid
-                final_response = (res.get("response") or "").strip()
+            for line in self.proc.stdout:
+                line = line.strip()
+                if not line or not line.startswith("{"):
+                    continue
                 try:
-                    proc.stdin.close()
-                except OSError:
-                    pass
-                break
-    finally:
+                    obj = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+
+                ev = obj.get("event", "")
+                if ev == "init":
+                    cid = obj.get("conversation_id", "")
+                    if cid:
+                        final_conv_id = cid
+                elif ev == "step_update":
+                    su = obj.get("step_update") or {}
+                    cid = su.get("conversation_id", "")
+                    if cid:
+                        final_conv_id = cid
+                    if su.get("text_delta"):
+                        fallback_chunks.append(su["text_delta"])
+
+                    tool_name = (su.get("tool_name") or "").strip()
+                    step_type = (su.get("step_type") or "").strip()
+                    if emit and (tool_name or step_type == "tool"):
+                        detail = extract_tool_detail(su.get("tool_info"))
+                        step_idx = su.get("step_index")
+                        key = (step_idx, tool_name or "tool", detail)
+                        if key not in seen_tools:
+                            seen_tools.add(key)
+                            emit({
+                                "event": "tool",
+                                "tool_name": tool_name or "tool",
+                                "detail": detail,
+                                "state": su.get("state", ""),
+                            })
+                elif ev == "result":
+                    got_result = True
+                    res = obj.get("result") or {}
+                    cid = res.get("conversation_id", "")
+                    if cid:
+                        final_conv_id = cid
+                    if res.get("status") == "ERROR" and res.get("error"):
+                        result_error = str(res["error"])
+                    final_response = (res.get("response") or "").strip()
+                    break
+
+            self.last_used = time.monotonic()
+            if final_conv_id:
+                self.conv_id = final_conv_id
+
+            if not got_result or result_error:
+                err_out = result_error
+                self.close()
+                if not err_out and self.proc.stderr:
+                    try:
+                        err_out = self.proc.stderr.read().strip()
+                    except Exception:
+                        pass
+                raise RuntimeError(err_out or "agy process exited unexpectedly")
+
+            text = final_response or "".join(fallback_chunks).strip()
+            if not text:
+                self.close()
+                raise RuntimeError("Empty response from agy")
+
+            return {"text": text, "conversation_id": final_conv_id, "model": self.model}
+
+    def close(self) -> None:
+        if self._closed:
+            return
+        self._closed = True
         try:
-            proc.wait(timeout=5)
-        except subprocess.TimeoutExpired:
-            proc.terminate()
-
-    text = final_response or "".join(fallback_chunks).strip()
-    if not text:
-        err_out = ""
-        if proc.stderr:
+            if self.proc.stdin:
+                self.proc.stdin.close()
+        except OSError:
+            pass
+        if self.proc.poll() is None:
             try:
-                err_out = proc.stderr.read().strip()
+                self.proc.terminate()
+                self.proc.wait(timeout=2)
             except Exception:
-                pass
-        raise RuntimeError(err_out or "Empty response from agy")
+                try:
+                    self.proc.kill()
+                except Exception:
+                    pass
 
-    return {"text": text, "conversation_id": final_conv_id, "model": chosen_model}
+
+class AgyPool:
+    """Manages 1 pre-warmed idle worker + LRU cache of live conversation workers."""
+
+    def __init__(self, cwd: str, default_model: str = DEFAULT_AGY_MODEL) -> None:
+        self.cwd = cwd
+        self.default_model = default_model
+        self._lock = threading.Lock()
+        self._idle_worker: AgyWorker | None = None
+        self._warming = False
+        self._conv_workers: OrderedDict[str, AgyWorker] = OrderedDict()
+        self._shutting_down = False
+        self.ensure_warm_idle()
+
+    def _reap_expired_locked(self) -> None:
+        now = time.monotonic()
+        dead_keys = [
+            cid for cid, w in self._conv_workers.items()
+            if not w.is_alive() or (now - w.last_used) > CONV_IDLE_TTL_SEC
+        ]
+        for cid in dead_keys:
+            w = self._conv_workers.pop(cid, None)
+            if w:
+                threading.Thread(target=w.close, daemon=True).start()
+
+    def ensure_warm_idle(self) -> None:
+        with self._lock:
+            if self._shutting_down or self._warming:
+                return
+            if self._idle_worker and self._idle_worker.is_alive():
+                return
+            self._idle_worker = None
+            self._warming = True
+
+        def _spawn() -> None:
+            worker: AgyWorker | None = None
+            try:
+                worker = AgyWorker(self.cwd, self.default_model)
+            except Exception as exc:
+                sys.stderr.write(f"[ml-notes] Failed to pre-warm agy worker: {exc}\n")
+            with self._lock:
+                self._warming = False
+                if self._shutting_down:
+                    if worker:
+                        worker.close()
+                elif worker and worker.is_alive() and self._idle_worker is None:
+                    self._idle_worker = worker
+                elif worker:
+                    worker.close()
+
+        threading.Thread(target=_spawn, daemon=True).start()
+
+    def run_turn(self, prompt: str, conv_id: str = "", model: str = "", emit=None) -> dict:
+        chosen_model = model or self.default_model
+        worker: AgyWorker | None = None
+        used_warm_conv = False
+
+        with self._lock:
+            self._reap_expired_locked()
+            if conv_id:
+                cached = self._conv_workers.pop(conv_id, None)
+                if cached and cached.is_alive() and cached.model == chosen_model:
+                    worker = cached
+                    used_warm_conv = True
+                elif cached:
+                    threading.Thread(target=cached.close, daemon=True).start()
+            elif chosen_model == self.default_model and self._idle_worker and self._idle_worker.is_alive():
+                worker = self._idle_worker
+                self._idle_worker = None
+
+        if not conv_id and chosen_model == self.default_model:
+            self.ensure_warm_idle()
+
+        if worker is None:
+            worker = AgyWorker(self.cwd, chosen_model, resume_conv_id=conv_id)
+
+        try:
+            result = worker.send_turn(prompt, emit=emit)
+        except Exception:
+            worker.close()
+            if used_warm_conv and conv_id:
+                # Retry once with a fresh --resume worker if the cached one broke
+                retry_worker = AgyWorker(self.cwd, chosen_model, resume_conv_id=conv_id)
+                result = retry_worker.send_turn(prompt, emit=emit)
+                worker = retry_worker
+            else:
+                raise
+
+        res_cid = result.get("conversation_id") or conv_id
+        if res_cid and worker.is_alive():
+            with self._lock:
+                if self._shutting_down:
+                    worker.close()
+                else:
+                    old = self._conv_workers.pop(res_cid, None)
+                    if old and old is not worker:
+                        threading.Thread(target=old.close, daemon=True).start()
+                    self._conv_workers[res_cid] = worker
+                    while len(self._conv_workers) > MAX_WARM_CONVS:
+                        _, evicted = self._conv_workers.popitem(last=False)
+                        threading.Thread(target=evicted.close, daemon=True).start()
+        else:
+            worker.close()
+
+        return result
+
+    def stats(self) -> dict:
+        with self._lock:
+            self._reap_expired_locked()
+            return {
+                "warm_idle": bool(self._idle_worker and self._idle_worker.is_alive()),
+                "warm_convs": len(self._conv_workers),
+            }
+
+    def shutdown(self) -> None:
+        with self._lock:
+            self._shutting_down = True
+            workers = list(self._conv_workers.values())
+            self._conv_workers.clear()
+            if self._idle_worker:
+                workers.append(self._idle_worker)
+                self._idle_worker = None
+        for w in workers:
+            w.close()
 
 
-def make_handler(cwd: str):
+def make_handler(pool: AgyPool):
     class NotesBridgeHandler(BaseHTTPRequestHandler):
         def log_message(self, fmt: str, *args) -> None:
             sys.stderr.write("[ml-notes] " + (fmt % args) + "\n")
@@ -176,7 +354,12 @@ def make_handler(cwd: str):
             path = unquote(parsed.path)
 
             if path == "/api/health":
-                self._send_json(200, {"ok": True, "service": "ml-notes-agy-bridge", "model": DEFAULT_AGY_MODEL})
+                self._send_json(200, {
+                    "ok": True,
+                    "service": "ml-notes-agy-bridge",
+                    "model": DEFAULT_AGY_MODEL,
+                    **pool.stats(),
+                })
                 return
 
             if path == "/" or path == "":
@@ -239,14 +422,14 @@ def make_handler(cwd: str):
                         pass
 
                 try:
-                    result = stream_agy(prompt, cwd=cwd, conv_id=conv_id, model=model, emit=emit_ndjson)
+                    result = pool.run_turn(prompt, conv_id=conv_id, model=model, emit=emit_ndjson)
                     emit_ndjson({"event": "done", **result})
                 except Exception as exc:
                     emit_ndjson({"event": "error", "error": str(exc)})
                 return
 
             try:
-                result = stream_agy(prompt, cwd=cwd, conv_id=conv_id, model=model)
+                result = pool.run_turn(prompt, conv_id=conv_id, model=model)
                 self._send_json(200, result)
             except Exception as exc:
                 self._send_json(500, {"error": str(exc)})
@@ -261,13 +444,24 @@ def main() -> None:
     parser.add_argument("--cwd", default=str(Path.home()))
     args = parser.parse_args()
 
-    server = ThreadingHTTPServer((args.host, args.port), make_handler(args.cwd))
-    sys.stderr.write(f"[ml-notes] Bridge listening on http://{args.host}:{args.port} (model={DEFAULT_AGY_MODEL})\n")
+    pool = AgyPool(cwd=args.cwd, default_model=DEFAULT_AGY_MODEL)
+    atexit.register(pool.shutdown)
+
+    server = ThreadingHTTPServer((args.host, args.port), make_handler(pool))
+
+    def _handle_sigterm(_signum, _frame) -> None:
+        pool.shutdown()
+        sys.exit(0)
+
+    signal.signal(signal.SIGTERM, _handle_sigterm)
+
+    sys.stderr.write(f"[ml-notes] Bridge listening on http://{args.host}:{args.port} (model={DEFAULT_AGY_MODEL}, warm pool enabled)\n")
     try:
         server.serve_forever()
     except KeyboardInterrupt:
         pass
     finally:
+        pool.shutdown()
         server.server_close()
 
 
