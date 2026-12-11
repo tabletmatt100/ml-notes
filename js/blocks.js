@@ -1230,11 +1230,16 @@ function buildQaBlock(block, idx, tab) {
   var form = document.createElement('form');
   form.className = 'gemini-ask-form';
 
-  var inp = document.createElement('input');
-  inp.type = 'text';
+  var inp = document.createElement('textarea');
+  inp.rows = 1;
   inp.className = 'inline-qa-input';
   inp.autocomplete = 'off';
   inp.placeholder = block.backend === 'agy' ? 'Ask agy a follow-up...' : 'Ask a follow-up...';
+  function resizeQaInput() {
+    inp.style.height = 'auto';
+    inp.style.height = Math.min(120, Math.max(38, inp.scrollHeight)) + 'px';
+  }
+  inp.addEventListener('input', resizeQaInput);
 
   var sendBtn = document.createElement('button');
   sendBtn.type = 'submit';
@@ -1353,6 +1358,11 @@ function buildQaBlock(block, idx, tab) {
   });
 
   inp.addEventListener('keydown', function (e) {
+    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
+      e.preventDefault();
+      form.dispatchEvent(new Event('submit', { cancelable: true }));
+      return;
+    }
     var doc = getActiveDoc();
     var curTab = getActiveTab(doc);
     var loc = findBlockLoc(curTab, block.id);
@@ -1400,6 +1410,7 @@ function buildQaBlock(block, idx, tab) {
       }
     }
     inp.value = '';
+    resizeQaInput();
     var pendingIdx = block.turns.push({ q: q, a: useAgy ? 'Thinking (agy)...' : 'Thinking...', sources: [] }) - 1;
     block.pageIdx = pendingIdx;
     isBusy = true;

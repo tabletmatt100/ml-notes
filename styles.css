@@ -1337,9 +1337,9 @@ a.source-item-title:hover {
 
 .inline-qa-input {
   flex: 1;
-  height: 38px;
   min-height: 38px;
-  padding: 6px 10px;
+  max-height: 120px;
+  padding: 8px 10px;
   border: 1.5px solid var(--border);
   border-radius: 4px;
   background: var(--bg);
@@ -1347,8 +1347,11 @@ a.source-item-title:hover {
   caret-color: #000000;
   font-family: var(--font-ui);
   font-size: 15px;
-  line-height: 1.25;
+  line-height: 1.3;
   outline: none;
+  resize: none;
+  overflow-y: auto;
+  box-sizing: border-box;
 }
 
 .inline-qa-input:focus {
@@ -1507,15 +1510,15 @@ a.source-item-title:hover {
   display: flex;
   gap: 6px;
   margin: 0;
-  align-items: center;
+  align-items: flex-end;
   flex-shrink: 0;
 }
 
 #gemini-ask-input {
   flex: 1;
-  height: 40px;
   min-height: 40px;
-  padding: 6px 10px;
+  max-height: 120px;
+  padding: 9px 10px;
   border: 1.5px solid var(--border);
   border-radius: 4px;
   background: var(--bg);
@@ -1523,8 +1526,11 @@ a.source-item-title:hover {
   caret-color: #000000;
   font-family: var(--font-ui);
   font-size: 15px;
-  line-height: 1.25;
+  line-height: 1.3;
   outline: none;
+  resize: none;
+  overflow-y: auto;
+  box-sizing: border-box;
 }
 
 #gemini-ask-input:focus {

@@ -1479,6 +1479,7 @@ function closeGeminiPopup() {
   var inp = document.getElementById('gemini-ask-input');
   if (inp) {
     inp.value = '';
+    inp.style.height = '';
     inp.placeholder = 'Ask a follow-up...';
     inp.blur();
   }
@@ -1518,6 +1519,7 @@ function submitPopupFollowup() {
   }
 
   inp.value = '';
+  inp.style.height = '';
   var pendingIdx = geminiChatTurns.push({ q: q, a: useAgy ? 'Thinking (agy)...' : 'Thinking...' }) - 1;
   geminiPageIdx = pendingIdx;
   geminiBusy = true;

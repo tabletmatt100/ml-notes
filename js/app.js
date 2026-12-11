@@ -307,6 +307,19 @@ function initEvents() {
     e.preventDefault();
     submitPopupFollowup();
   });
+  var popupInp = document.getElementById('gemini-ask-input');
+  if (popupInp) {
+    popupInp.addEventListener('input', function () {
+      popupInp.style.height = 'auto';
+      popupInp.style.height = Math.min(120, Math.max(40, popupInp.scrollHeight)) + 'px';
+    });
+    popupInp.addEventListener('keydown', function (e) {
+      if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
+        e.preventDefault();
+        submitPopupFollowup();
+      }
+    });
+  }
 
   /* Global keyboard shortcuts */
   document.addEventListener('keydown', function (e) {
