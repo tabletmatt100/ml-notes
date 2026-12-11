@@ -1387,7 +1387,8 @@
     <div class="doc-list" id="doc-list"></div>
     <div class="sidebar-footer">
       <div class="sidebar-shortcuts">
-        <span class="kbd">line;</span><span>Trigger Gemini AI</span>
+        <span class="kbd">line;</span><span>Trigger Gemini (fast)</span>
+        <span class="kbd">line:</span><span>Trigger agy (web search)</span>
         <span class="kbd">Ctrl+;</span><span>Toggle editor / popup</span>
         <span class="kbd">Ctrl+B</span><span>Toggle sidebar</span>
         <span class="kbd">Alt+N</span><span>New document</span>
@@ -1566,11 +1567,16 @@
       var activeAiRequests = 0;
       var statusClearTimer = null;
 
-      /* Gemini Popup state */
+      /* Gemini / agy Popup state */
       var geminiChatTurns = [];
       var geminiPageIdx = 0;
       var geminiBusy = false;
       var geminiIsMinimized = false;
+      var popupBackend = 'gemini'; /* 'gemini' | 'agy' */
+      var popupAgyConvId = '';
+      var AGY_BRIDGE_BASE = (location.hostname === '127.0.0.1' || location.hostname === 'localhost')
+        ? ''
+        : 'http://127.0.0.1:8766';
 
       function loadState() {
         try {
@@ -2800,7 +2806,7 @@
           txtSpan.textContent = block.text;
           var badge = document.createElement('span');
           badge.className = 'pending-badge';
-          badge.textContent = 'Gemini...';
+          badge.textContent = block.pendingBackend === 'agy' ? 'agy...' : 'Gemini...';
           wrap.appendChild(txtSpan);
           wrap.appendChild(badge);
           return wrap;
@@ -2824,11 +2830,12 @@
             autoResizeTextarea(ta);
             saveState();
 
-            /* Semicolon trigger at end of non-empty line */
-            if (shouldTriggerSemicolon(ta)) {
+            /* Semicolon (Gemini) or Colon (local agy) trigger at end of non-empty line */
+            var trigBackend = detectLineTrigger(ta);
+            if (trigBackend) {
               var promptText = block.text.slice(0, -1).trim();
               if (promptText) {
-                triggerGeminiFromBlock(block, promptText);
+                triggerAiFromBlock(block, promptText, trigBackend);
               }
             }
           });
@@ -3479,25 +3486,28 @@
         }
       }
 
-      /* ---------- Semicolon Trigger Logic ---------- */
-      function shouldTriggerSemicolon(ta) {
+      /* ---------- Semicolon (;) / Colon (:) Trigger Logic ---------- */
+      function detectLineTrigger(ta) {
         var val = ta.value;
-        if (!val || val.length < 2) { return false; }
+        if (!val || val.length < 2) { return null; }
         /* Must be at the very end of the line */
-        if (ta.selectionStart !== val.length || ta.selectionEnd !== val.length) { return false; }
-        if (val[val.length - 1] !== ';') { return false; }
-        /* Do not trigger if escaped \; */
-        if (val.length >= 2 && val[val.length - 2] === '\\') { return false; }
+        if (ta.selectionStart !== val.length || ta.selectionEnd !== val.length) { return null; }
+        var lastCh = val[val.length - 1];
+        if (lastCh !== ';' && lastCh !== ':') { return null; }
+        /* Do not trigger if escaped \; or \: */
+        if (val.length >= 2 && val[val.length - 2] === '\\') { return null; }
+        /* Do not trigger on URL schemes like http: or https: */
+        if (lastCh === ':' && /https?:$/i.test(val)) { return null; }
         /* Do not trigger if inside unclosed $...$ math */
         var dollars = 0;
         for (var i = 0; i < val.length; i++) {
           if (val[i] === '$' && (i === 0 || val[i - 1] !== '\\')) { dollars++; }
         }
-        if (dollars % 2 === 1) { return false; }
-        /* Must have actual non-whitespace prompt before ; */
+        if (dollars % 2 === 1) { return null; }
+        /* Must have actual non-whitespace prompt before trigger char */
         var prompt = val.slice(0, -1).trim();
-        if (!prompt) { return false; }
-        return true;
+        if (!prompt) { return null; }
+        return lastCh === ':' ? 'agy' : 'gemini';
       }
 
       function serializeBlockList(blocks, indent) {
@@ -3545,13 +3555,43 @@
         return lines.join('\n');
       }
 
-      function triggerGeminiFromBlock(triggerBlock, promptText) {
-        var apiKey = getGeminiApiKey();
-        if (!apiKey) {
-          var entered = window.prompt('Paste your Gemini API key (saved ONLY to localStorage on this device):', '');
-          if (!entered || !entered.trim()) { return; }
-          apiKey = entered.trim();
-          setGeminiApiKey(apiKey);
+      function callAgyBridge(prompt, convId) {
+        return fetch(AGY_BRIDGE_BASE + '/api/agy', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            prompt: prompt,
+            conversation_id: convId || ''
+          })
+        }).then(function (res) {
+          return res.json().catch(function () { return {}; }).then(function (data) {
+            if (!res.ok) {
+              throw new Error((data && data.error) || ('agy bridge HTTP ' + res.status));
+            }
+            if (!data || !data.text) {
+              throw new Error('Empty response from agy');
+            }
+            return { text: data.text, conversationId: data.conversation_id || '', sources: [] };
+          });
+        }).catch(function (err) {
+          if (err && /failed to fetch|networkerror/i.test(err.message || '')) {
+            throw new Error('Cannot reach local agy bridge (127.0.0.1:8766). Run ~/ml-notes/ensure-bridge.sh start');
+          }
+          throw err;
+        });
+      }
+
+      function triggerAiFromBlock(triggerBlock, promptText, backend) {
+        var isAgy = backend === 'agy';
+        var apiKey = '';
+        if (!isAgy) {
+          apiKey = getGeminiApiKey();
+          if (!apiKey) {
+            var entered = window.prompt('Paste your Gemini API key (saved ONLY to localStorage on this device):', '');
+            if (!entered || !entered.trim()) { return; }
+            apiKey = entered.trim();
+            setGeminiApiKey(apiKey);
+          }
         }
 
         var doc = getActiveDoc();
@@ -3568,6 +3608,7 @@
 
         /* Mark trigger block pending and move cursor to a fresh line below so user can keep typing */
         triggerBlock.pendingAi = reqId;
+        triggerBlock.pendingBackend = isAgy ? 'agy' : 'gemini';
         var trigLoc = findBlockLoc(tab, triggerBlockId);
         var trigList = trigLoc ? trigLoc.list : tab.blocks;
         var idx = trigLoc ? trigLoc.index : -1;
@@ -3584,11 +3625,12 @@
         renderEditor({ blockId: nextFocusId, caret: 0 });
 
         activeAiRequests++;
-        showStatus(activeAiRequests === 1 ? 'Gemini thinking...' : ('Gemini (' + activeAiRequests + ')...'), true);
+        var labelName = isAgy ? 'agy' : 'Gemini';
+        showStatus(activeAiRequests === 1 ? (labelName + ' thinking...') : ('AI (' + activeAiRequests + ')...'), true);
 
         var sysPrompt = [
           'You are an intelligent AI assistant embedded in a keyboard-first ML learning notetaker.',
-          'The user triggered you by typing a semicolon (;) at the end of a line.',
+          'The user triggered you by typing ' + (isAgy ? 'a colon (:)' : 'a semicolon (;)') + ' at the end of a line.',
           'You have the full content of their active document tab with block IDs like [b-xxx].',
           '',
           'DECIDE INTENT:',
@@ -3596,8 +3638,9 @@
           '2. If the user is asking to MODIFY, FORMAT, RENDER, CLEAN UP, ADD TO, OR ORGANIZE the document (e.g. "render above as latex", "make a table of...", "clean up my notes", "put this into tabs for intuition and math", "add a tab for examples", "turn this into a numbered list", "write the formula for softmax here", "fix typos"), return action="edit".',
           '',
           'TOOLS:',
-          '- You have URL Context enabled: if the user includes a URL (like an arXiv link or article), read it directly.',
-          '- If you are not sure about a niche paper or formula and no URL was provided, say so honestly instead of guessing.',
+          isAgy
+            ? '- You are running via local agy and have web search (`search_web`) and file reading tools. Use `search_web` to verify niche ML papers, architectures, or exact equations (like LongT5 Transient Global Attention) instead of guessing. Do NOT create or edit files on disk—return your result strictly as JSON below.'
+            : '- You have URL Context enabled: if the user includes a URL (like an arXiv link or article), read it directly. If you are not sure about a niche paper or formula and no URL was provided, say so honestly instead of guessing.',
           '- Your final output MUST STILL be ONLY valid JSON matching the schemas below (no markdown fences, no text outside JSON).',
           '',
           'OUTPUT STRICT JSON ONLY (no markdown fences, no commentary outside JSON):',
@@ -3642,27 +3685,31 @@
 
         var userMsg = fullContext + '\n\n=== TRIGGER ===\nTrigger Block ID: ' + triggerBlockId + '\nUser Prompt: ' + promptText;
 
-        callGeminiGenerate(GEMINI_MODEL_PRIMARY, apiKey, sysPrompt, [{ role: 'user', parts: [{ text: userMsg }] }], 1, { useTools: true, jsonMode: true })
+        var reqPromise = isAgy
+          ? callAgyBridge(sysPrompt + '\n\n' + userMsg, '')
+          : callGeminiGenerate(GEMINI_MODEL_PRIMARY, apiKey, sysPrompt, [{ role: 'user', parts: [{ text: userMsg }] }], 1, { useTools: true, jsonMode: true });
+
+        reqPromise
           .then(function (res) {
             var parsed = parseJsonFromGemini(res.text);
             if (!parsed || !parsed.action) {
               /* Fallback: treat plain text as an answer */
               parsed = { action: 'answer', answer: res.text };
             }
-            handleAiResult(docId, tabId, triggerBlockId, reqId, reqStartTime, promptText, parsed, res.sources || []);
+            handleAiResult(docId, tabId, triggerBlockId, reqId, reqStartTime, promptText, parsed, res.sources || [], isAgy ? 'agy' : 'gemini', res.conversationId || '');
           })
           .catch(function (err) {
             var msg = (err && err.message) ? err.message : 'Request failed';
-            if (err && (err.status === 400 || err.status === 401 || err.status === 403) && /api key|unauthenticated|credential/i.test(msg)) {
+            if (!isAgy && err && (err.status === 400 || err.status === 401 || err.status === 403) && /api key|unauthenticated|credential/i.test(msg)) {
               setGeminiApiKey('');
             }
             clearPendingFlag(docId, tabId, triggerBlockId, reqId);
-            showStatus('Gemini error: ' + msg, false, 4500);
+            showStatus((isAgy ? 'agy' : 'Gemini') + ' error: ' + msg, false, 5000);
           })
           .then(function () {
             activeAiRequests = Math.max(0, activeAiRequests - 1);
             if (activeAiRequests > 0) {
-              showStatus(activeAiRequests === 1 ? 'Gemini thinking...' : ('Gemini (' + activeAiRequests + ')...'), true);
+              showStatus('AI (' + activeAiRequests + ')...', true);
             }
           });
       }
@@ -3808,7 +3855,7 @@
         }).filter(Boolean);
       }
 
-      function handleAiResult(docId, tabId, triggerBlockId, reqId, reqStartTime, promptText, parsed, sources) {
+      function handleAiResult(docId, tabId, triggerBlockId, reqId, reqStartTime, promptText, parsed, sources, backend, agyConvId) {
         var doc = getDocById(docId);
         if (!doc) { return; }
         var tab = doc.tabs.find(function (t) { return t.id === tabId; });
@@ -3829,7 +3876,7 @@
             }
           }
           showStatus('', false);
-          openGeminiPopupWithAnswer(promptText, parsed.answer || '', sources || []);
+          openGeminiPopupWithAnswer(promptText, parsed.answer || '', sources || [], backend || 'gemini', agyConvId || '');
           return;
         }
 
@@ -4424,14 +4471,24 @@
         }
       }
 
-      function openGeminiPopupWithAnswer(q, a, sources) {
+      function openGeminiPopupWithAnswer(q, a, sources, backend, agyConvId) {
         captureEditorFocus();
+        if (backend === 'agy') {
+          popupBackend = 'agy';
+          if (agyConvId) { popupAgyConvId = agyConvId; }
+        } else if (geminiChatTurns.length === 0) {
+          popupBackend = 'gemini';
+          popupAgyConvId = '';
+        }
         geminiChatTurns.push({ q: q, a: a, sources: sources || [] });
         geminiPageIdx = geminiChatTurns.length - 1;
         var ov = document.getElementById('gemini-ask-overlay');
         if (ov) { ov.classList.add('open'); }
-        renderGeminiMessages();
         var inp = document.getElementById('gemini-ask-input');
+        if (inp) {
+          inp.placeholder = popupBackend === 'agy' ? 'Ask agy a follow-up...' : 'Ask a follow-up...';
+        }
+        renderGeminiMessages();
         if (inp) {
           setTimeout(function () { inp.focus(); }, 10);
         }
@@ -4442,11 +4499,14 @@
         var inp = document.getElementById('gemini-ask-input');
         if (inp) {
           inp.value = '';
+          inp.placeholder = 'Ask a follow-up...';
           inp.blur();
         }
         geminiIsMinimized = false;
         geminiChatTurns = [];
         geminiPageIdx = 0;
+        popupBackend = 'gemini';
+        popupAgyConvId = '';
         renderGeminiMessages();
         updateGeminiSizeButtons();
         if (ov) { ov.classList.remove('open'); }
@@ -4461,20 +4521,24 @@
         var q = inp.value.trim();
         if (!q) { return; }
 
-        var apiKey = getGeminiApiKey();
-        if (!apiKey || q.toLowerCase() === '/key') {
-          var entered = window.prompt('Paste your Gemini API key (saved ONLY to localStorage):', apiKey || '');
-          if (!entered || !entered.trim()) { return; }
-          apiKey = entered.trim();
-          setGeminiApiKey(apiKey);
-          if (q.toLowerCase() === '/key') {
-            inp.value = '';
-            return;
+        var useAgy = popupBackend === 'agy';
+        var apiKey = '';
+        if (!useAgy || q.toLowerCase() === '/key') {
+          apiKey = getGeminiApiKey();
+          if (!apiKey || q.toLowerCase() === '/key') {
+            var entered = window.prompt('Paste your Gemini API key (saved ONLY to localStorage):', apiKey || '');
+            if (!entered || !entered.trim()) { return; }
+            apiKey = entered.trim();
+            setGeminiApiKey(apiKey);
+            if (q.toLowerCase() === '/key') {
+              inp.value = '';
+              return;
+            }
           }
         }
 
         inp.value = '';
-        var pendingIdx = geminiChatTurns.push({ q: q, a: 'Thinking...' }) - 1;
+        var pendingIdx = geminiChatTurns.push({ q: q, a: useAgy ? 'Thinking (agy)...' : 'Thinking...' }) - 1;
         geminiPageIdx = pendingIdx;
         geminiBusy = true;
         if (sendBtn) { sendBtn.disabled = true; }
@@ -4482,24 +4546,40 @@
 
         var doc = getActiveDoc();
         var tab = getActiveTab(doc);
-        var sysPrompt =
-          'You are a concise, direct ML & math tutor helping the user with their notes. ' +
-          'You have URL Context enabled—read any URL the user shares. If you are unsure about a niche paper without a URL, say so honestly instead of guessing. ' +
-          'Answer directly in plain English with concrete numbers when helpful. Use $...$ or $$...$$ for LaTeX math. ' +
-          'Keep answers compact and easy to scan on an E-ink screen.\n\n' +
-          serializeTabForAi(doc, tab);
 
-        var contents = [];
-        for (var i = 0; i < pendingIdx; i++) {
-          var t = geminiChatTurns[i];
-          if (!t.isError) {
-            contents.push({ role: 'user', parts: [{ text: t.q }] });
-            contents.push({ role: 'model', parts: [{ text: t.a }] });
+        var followupPromise;
+        if (useAgy) {
+          var agyPrompt =
+            'Follow-up question from the user in their ML notes popup (reply concisely in plain English with $...$ LaTeX; use search_web if needed; do NOT edit files on disk; reply in normal markdown, NOT JSON):\n\n' +
+            q;
+          if (!popupAgyConvId) {
+            agyPrompt = serializeTabForAi(doc, tab) + '\n\n' + agyPrompt;
           }
-        }
-        contents.push({ role: 'user', parts: [{ text: q }] });
+          followupPromise = callAgyBridge(agyPrompt, popupAgyConvId).then(function (res) {
+            if (res.conversationId) { popupAgyConvId = res.conversationId; }
+            return res;
+          });
+        } else {
+          var sysPrompt =
+            'You are a concise, direct ML & math tutor helping the user with their notes. ' +
+            'You have URL Context enabled—read any URL the user shares. If you are unsure about a niche paper without a URL, say so honestly instead of guessing. ' +
+            'Answer directly in plain English with concrete numbers when helpful. Use $...$ or $$...$$ for LaTeX math. ' +
+            'Keep answers compact and easy to scan on an E-ink screen.\n\n' +
+            serializeTabForAi(doc, tab);
 
-        callGeminiGenerate(GEMINI_MODEL_PRIMARY, apiKey, sysPrompt, contents, 1, { useTools: true, jsonMode: false })
+          var contents = [];
+          for (var i = 0; i < pendingIdx; i++) {
+            var t = geminiChatTurns[i];
+            if (!t.isError) {
+              contents.push({ role: 'user', parts: [{ text: t.q }] });
+              contents.push({ role: 'model', parts: [{ text: t.a }] });
+            }
+          }
+          contents.push({ role: 'user', parts: [{ text: q }] });
+          followupPromise = callGeminiGenerate(GEMINI_MODEL_PRIMARY, apiKey, sysPrompt, contents, 1, { useTools: true, jsonMode: false });
+        }
+
+        followupPromise
           .then(function (res) {
             if (geminiChatTurns[pendingIdx]) {
               geminiChatTurns[pendingIdx] = { q: q, a: res.text, sources: res.sources || [] };
@@ -4507,7 +4587,7 @@
           })
           .catch(function (err) {
             var msg = (err && err.message) ? err.message : 'Request failed.';
-            if (err && (err.status === 400 || err.status === 401 || err.status === 403) && /api key|unauthenticated|credential/i.test(msg)) {
+            if (!useAgy && err && (err.status === 400 || err.status === 401 || err.status === 403) && /api key|unauthenticated|credential/i.test(msg)) {
               setGeminiApiKey('');
             }
             if (geminiChatTurns[pendingIdx]) {
