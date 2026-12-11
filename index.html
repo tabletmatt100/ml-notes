@@ -540,12 +540,34 @@
       overflow: hidden;
       background: transparent;
       color: var(--text);
+      caret-color: #000000;
       font-family: inherit;
       font-size: inherit;
       line-height: inherit;
       padding: 2px 2px;
       margin: 0;
       display: block;
+    }
+
+    .block-text:focus-within {
+      background: #f5f5f5;
+      box-shadow: -9px 0 0 #f5f5f5, -12px 0 0 #111111, 6px 0 0 #f5f5f5;
+      border-radius: 2px;
+    }
+
+    .block-code:focus-within {
+      box-shadow: inset 3px 0 0 #111111;
+    }
+
+    /* Crisp 2.5px non-blinking E-ink caret overlay */
+    #eink-caret {
+      position: fixed;
+      width: 2.5px;
+      background: #000000;
+      pointer-events: none;
+      z-index: 900;
+      display: none;
+      border-radius: 1px;
     }
 
     /* Heading styles */
@@ -723,8 +745,9 @@
 
     .note-table td:focus,
     .note-table th:focus {
-      background: #fafafa;
-      box-shadow: inset 0 0 0 1.5px var(--text);
+      background: #f2f2f2;
+      box-shadow: inset 0 0 0 2px #111111;
+      caret-color: #000000;
     }
 
     .table-controls {
@@ -1222,10 +1245,16 @@
       border-radius: 4px;
       background: var(--bg);
       color: var(--text);
+      caret-color: #000000;
       font-family: var(--font-ui);
       font-size: 15px;
       line-height: 1.25;
       outline: none;
+    }
+
+    #gemini-ask-input:focus {
+      border-width: 2px;
+      background: #fafafa;
     }
 
     #gemini-ask-send {
@@ -4772,11 +4801,108 @@
         });
       }
 
+      /* ---------- Crisp 2.5px Non-Blinking E-ink Caret Overlay ---------- */
+      var einkCaretEl = null;
+      var einkMirrorEl = null;
+
+      function ensureEinkCaretDom() {
+        if (!einkCaretEl) {
+          einkCaretEl = document.createElement('div');
+          einkCaretEl.id = 'eink-caret';
+          document.body.appendChild(einkCaretEl);
+        }
+        if (!einkMirrorEl) {
+          einkMirrorEl = document.createElement('div');
+          einkMirrorEl.style.position = 'fixed';
+          einkMirrorEl.style.top = '-9999px';
+          einkMirrorEl.style.left = '-9999px';
+          einkMirrorEl.style.visibility = 'hidden';
+          einkMirrorEl.style.pointerEvents = 'none';
+          einkMirrorEl.style.whiteSpace = 'pre-wrap';
+          einkMirrorEl.style.wordWrap = 'break-word';
+          einkMirrorEl.style.overflowWrap = 'break-word';
+          document.body.appendChild(einkMirrorEl);
+        }
+      }
+
+      function hideEinkCaret() {
+        if (einkCaretEl) { einkCaretEl.style.display = 'none'; }
+      }
+
+      function updateEinkCaret() {
+        ensureEinkCaretDom();
+        var el = document.activeElement;
+        if (!el || el.tagName !== 'TEXTAREA' || !(el.classList.contains('block-input') || (el.closest && el.closest('.block-code')))) {
+          hideEinkCaret();
+          return;
+        }
+        if (el.selectionStart !== el.selectionEnd) {
+          hideEinkCaret();
+          return;
+        }
+        var rect = el.getBoundingClientRect();
+        var scrollEl = document.getElementById('editor-scroll');
+        var scrollRect = scrollEl ? scrollEl.getBoundingClientRect() : { top: 0, bottom: window.innerHeight };
+
+        var cs = window.getComputedStyle(el);
+        einkMirrorEl.style.width = rect.width + 'px';
+        einkMirrorEl.style.fontFamily = cs.fontFamily;
+        einkMirrorEl.style.fontSize = cs.fontSize;
+        einkMirrorEl.style.fontWeight = cs.fontWeight;
+        einkMirrorEl.style.fontStyle = cs.fontStyle;
+        einkMirrorEl.style.letterSpacing = cs.letterSpacing;
+        einkMirrorEl.style.lineHeight = cs.lineHeight;
+        einkMirrorEl.style.paddingTop = cs.paddingTop;
+        einkMirrorEl.style.paddingRight = cs.paddingRight;
+        einkMirrorEl.style.paddingBottom = cs.paddingBottom;
+        einkMirrorEl.style.paddingLeft = cs.paddingLeft;
+        einkMirrorEl.style.borderWidth = cs.borderWidth;
+        einkMirrorEl.style.boxSizing = cs.boxSizing;
+
+        var pos = el.selectionStart || 0;
+        var before = el.value.slice(0, pos);
+        einkMirrorEl.textContent = before;
+        var marker = document.createElement('span');
+        marker.textContent = '\u200b';
+        einkMirrorEl.appendChild(marker);
+
+        var mirrorRect = einkMirrorEl.getBoundingClientRect();
+        var markerRect = marker.getBoundingClientRect();
+        var x = rect.left + (markerRect.left - mirrorRect.left) - el.scrollLeft;
+        var y = rect.top + (markerRect.top - mirrorRect.top) - el.scrollTop;
+        var h = Math.max(16, markerRect.height || parseFloat(cs.fontSize) * 1.25);
+
+        if (y + h < scrollRect.top + 2 || y > scrollRect.bottom - 2) {
+          hideEinkCaret();
+          return;
+        }
+
+        einkCaretEl.style.left = Math.round(x) + 'px';
+        einkCaretEl.style.top = Math.round(y + 1) + 'px';
+        einkCaretEl.style.height = Math.round(h - 2) + 'px';
+        einkCaretEl.style.display = 'block';
+      }
+
+      function initEinkCaret() {
+        var sched = function () { setTimeout(updateEinkCaret, 0); };
+        document.addEventListener('focusin', sched);
+        document.addEventListener('focusout', hideEinkCaret);
+        document.addEventListener('input', sched);
+        document.addEventListener('keyup', sched);
+        document.addEventListener('keydown', sched);
+        document.addEventListener('mouseup', sched);
+        document.addEventListener('selectionchange', sched);
+        var sc = document.getElementById('editor-scroll');
+        if (sc) { sc.addEventListener('scroll', updateEinkCaret, { passive: true }); }
+        window.addEventListener('resize', sched);
+      }
+
       /* ---------- Boot ---------- */
       document.addEventListener('DOMContentLoaded', function () {
         captureKeyFromUrl();
         loadState();
         initEvents();
+        initEinkCaret();
         renderAll();
         /* Wait briefly for deferred KaTeX to finish loading, then re-render math cleanly */
         var katexTries = 0;
