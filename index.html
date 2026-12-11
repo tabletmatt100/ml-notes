@@ -598,6 +598,34 @@
       flex-shrink: 0;
     }
 
+    .pending-right {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      flex-shrink: 0;
+    }
+
+    .pending-cancel-btn {
+      width: 22px;
+      height: 22px;
+      border: none;
+      border-radius: 4px;
+      background: transparent;
+      color: var(--muted);
+      font-size: 15px;
+      line-height: 1;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      padding: 0;
+    }
+
+    .pending-cancel-btn:hover {
+      background: var(--surface-2);
+      color: var(--text);
+    }
+
     .block-view {
       padding: 2px 2px;
       min-height: 1.6em;
@@ -1686,6 +1714,37 @@
         updateSyncButtonLabel();
       }
 
+      var cancelledAiReqs = {};
+
+      function stripStalePendingFlags(st) {
+        if (!st || !Array.isArray(st.docs)) { return; }
+        st.docs.forEach(function (d) {
+          (d.tabs || []).forEach(function (t) {
+            (t.blocks || []).forEach(function (b) {
+              delete b.pendingAi;
+              delete b.pendingBackend;
+              delete b.pendingStatus;
+              if (b.type === 'tabs' && Array.isArray(b.tabs)) {
+                b.tabs.forEach(function (sub) {
+                  (sub.blocks || []).forEach(function (sb) {
+                    delete sb.pendingAi;
+                    delete sb.pendingBackend;
+                    delete sb.pendingStatus;
+                  });
+                });
+              }
+              if (b.type === 'details' && Array.isArray(b.blocks)) {
+                b.blocks.forEach(function (db) {
+                  delete db.pendingAi;
+                  delete db.pendingBackend;
+                  delete db.pendingStatus;
+                });
+              }
+            });
+          });
+        });
+      }
+
       function loadState() {
         try {
           var raw = localStorage.getItem(STORAGE_KEY);
@@ -1693,6 +1752,7 @@
             var parsed = JSON.parse(raw);
             if (parsed && Array.isArray(parsed.docs) && parsed.docs.length > 0) {
               state = parsed;
+              stripStalePendingFlags(state);
               if (!state.fontSize) { state.fontSize = 18; }
               if (!state.updatedAt) { state.updatedAt = new Date().toISOString(); }
               if (!getDocById(state.activeDocId)) { state.activeDocId = state.docs[0].id; }
@@ -3232,13 +3292,54 @@
         wrap.setAttribute('data-block-id', block.id);
 
         if (block.pendingAi) {
+          wrap.setAttribute('tabindex', '0');
           var txtSpan = document.createElement('span');
           txtSpan.textContent = block.text;
+
+          var rightWrap = document.createElement('span');
+          rightWrap.className = 'pending-right';
+
           var badge = document.createElement('span');
           badge.className = 'pending-badge';
           badge.textContent = block.pendingStatus || (block.pendingBackend === 'agy' ? 'agy...' : 'Gemini...');
+
+          var cancelBtn = document.createElement('button');
+          cancelBtn.type = 'button';
+          cancelBtn.className = 'pending-cancel-btn';
+          cancelBtn.title = 'Cancel and remove';
+          cancelBtn.setAttribute('aria-label', 'Cancel and remove');
+          cancelBtn.innerHTML = '&times;';
+
+          function cancelPendingBlock() {
+            if (block.pendingAi) { cancelledAiReqs[block.pendingAi] = true; }
+            var doc = getActiveDoc();
+            var curTab = getActiveTab(doc);
+            var loc = findBlockLoc(curTab, block.id);
+            if (!loc) { return; }
+            loc.list.splice(loc.index, 1);
+            if (loc.list.length === 0) {
+              loc.list.push({ id: uid('b'), type: 'text', text: '', createdAt: Date.now() });
+            }
+            saveState();
+            renderEditor({ blockId: loc.list[Math.max(0, loc.index - 1)].id, caret: 'end' });
+          }
+
+          cancelBtn.addEventListener('click', function (e) {
+            e.stopPropagation();
+            cancelPendingBlock();
+          });
+
+          wrap.addEventListener('keydown', function (e) {
+            if (e.key === 'Backspace' || e.key === 'Delete') {
+              e.preventDefault();
+              cancelPendingBlock();
+            }
+          });
+
+          rightWrap.appendChild(badge);
+          rightWrap.appendChild(cancelBtn);
           wrap.appendChild(txtSpan);
-          wrap.appendChild(badge);
+          wrap.appendChild(rightWrap);
           return wrap;
         }
 
@@ -4367,6 +4468,10 @@
       }
 
       function handleAiResult(docId, tabId, triggerBlockId, reqId, reqStartTime, promptText, parsed, sources, backend, agyConvId) {
+        if (cancelledAiReqs[reqId]) {
+          delete cancelledAiReqs[reqId];
+          return;
+        }
         var doc = getDocById(docId);
         if (!doc) { return; }
         var tab = doc.tabs.find(function (t) { return t.id === tabId; });
