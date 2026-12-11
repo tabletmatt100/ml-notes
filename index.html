@@ -1299,6 +1299,31 @@
       color: var(--active-text);
     }
 
+    .gemini-backend-btn {
+      width: auto !important;
+      min-width: 0 !important;
+      height: 28px;
+      padding: 0 8px !important;
+      font-family: var(--font-mono);
+      font-size: 11px !important;
+      font-weight: 700;
+      letter-spacing: 0.02em;
+      background: var(--surface) !important;
+      color: var(--text) !important;
+      border: 1.5px solid var(--border);
+      border-radius: 4px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      flex-shrink: 0;
+    }
+
+    .gemini-backend-btn.is-agy {
+      background: var(--active-bg) !important;
+      color: var(--active-text) !important;
+    }
+
     /* Inline Q&A Popup Widget (identical look to floating popup, docked in doc) */
     .block-qa {
       margin: 12px 0;
@@ -1674,6 +1699,7 @@
         <button type="button" id="gemini-page-next" aria-label="Next question">&#x203A;</button>
       </div>
       <div class="gemini-window-actions">
+        <button type="button" class="gemini-backend-btn" aria-label="Switch backend (Gemini / agy)" title="Switch between Gemini and agy">Gemini</button>
         <button type="button" class="gemini-dock-btn" aria-label="Switch to inline widget" title="Switch to inline widget"></button>
         <button type="button" class="gemini-size-btn" aria-label="Minimize (40%)" title="Minimize (40%)"></button>
         <button type="button" class="gemini-close-btn" aria-label="Close" title="Close (Esc)">&times;</button>
@@ -3511,6 +3537,26 @@
       }
 
       /* ---------- Inline Interactive Q&A Popup Widget (Exact Popup Look, Docked) ---------- */
+      function getBackendBtnHtml(backend, extraCls) {
+        var isAgy = backend === 'agy';
+        var cls = 'gemini-backend-btn' + (isAgy ? ' is-agy' : '') + (extraCls ? (' ' + extraCls) : '');
+        return '<button type="button" class="' + cls + '" aria-label="Switch between Gemini and agy" title="Switch between Gemini and agy">' +
+          (isAgy ? 'agy' : 'Gemini') +
+        '</button>';
+      }
+
+      function formatPriorTurnsForAgy(turns, count) {
+        var lines = [];
+        for (var i = 0; i < count; i++) {
+          var t = turns[i];
+          if (t && !t.isError) {
+            lines.push('User: ' + t.q);
+            lines.push('Assistant: ' + t.a);
+          }
+        }
+        return lines.length ? ('\n\n=== PRIOR CONVERSATION ===\n' + lines.join('\n')) : '';
+      }
+
       function getDockInlineSvg() {
         return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="square" stroke-linejoin="miter" aria-hidden="true">' +
           '<path d="M12 4v11"></path><polyline points="7 11 12 16 17 11"></polyline><line x1="5" y1="20" x2="19" y2="20"></line>' +
@@ -3622,6 +3668,7 @@
             '<button type="button" class="qa-next" aria-label="Next question">&#x203A;</button>' +
           '</div>' +
           '<div class="gemini-window-actions">' +
+            getBackendBtnHtml(block.backend, 'qa-backend') +
             '<button type="button" class="gemini-dock-btn qa-popout" aria-label="Switch to floating popup" title="Switch to floating popup">' + getPopOutSvg() + '</button>' +
             '<button type="button" class="gemini-close-btn qa-close" aria-label="Close and remove" title="Close and remove">&times;</button>' +
           '</div>';
@@ -3699,10 +3746,18 @@
           }
           var inlineActionsHtml = turns.length === 1
             ? '<div class="gemini-window-actions gemini-inline-close">' +
+                getBackendBtnHtml(block.backend, 'qa-backend') +
                 '<button type="button" class="gemini-dock-btn qa-popout" aria-label="Switch to floating popup" title="Switch to floating popup">' + getPopOutSvg() + '</button>' +
                 '<button type="button" class="gemini-close-btn qa-close" aria-label="Close and remove" title="Close and remove">&times;</button>' +
               '</div>'
             : '';
+
+          var navBackendBtn = nav.querySelector('.qa-backend');
+          if (navBackendBtn) {
+            navBackendBtn.textContent = block.backend === 'agy' ? 'agy' : 'Gemini';
+            navBackendBtn.classList.toggle('is-agy', block.backend === 'agy');
+          }
+          inp.placeholder = block.backend === 'agy' ? 'Ask agy (question or edit)...' : 'Ask Gemini (question or edit)...';
 
           msgBox.innerHTML =
             '<div class="gemini-msg gemini-msg-user' + (turns.length === 1 ? ' has-inline-close' : '') + '">' +
@@ -3719,6 +3774,14 @@
         renderQaTurn();
 
         box.addEventListener('click', function (e) {
+          if (e.target.closest && e.target.closest('.qa-backend')) {
+            e.preventDefault();
+            block.backend = block.backend === 'agy' ? 'gemini' : 'agy';
+            saveState();
+            renderQaTurn();
+            inp.focus();
+            return;
+          }
           if (e.target.closest && e.target.closest('.qa-popout')) {
             e.preventDefault();
             popOutQaBlock(block);
@@ -3798,7 +3861,8 @@
           var reqP;
           if (useAgy) {
             var toolLog = [];
-            var agyPrompt = popupSys + '\n\n=== USER FOLLOW-UP ===\n' + q;
+            var priorCtx = block.agyConvId ? '' : formatPriorTurnsForAgy(block.turns, pendingIdx);
+            var agyPrompt = popupSys + priorCtx + '\n\n=== USER FOLLOW-UP ===\n' + q;
             reqP = callAgyBridge(agyPrompt, block.agyConvId || '', function (toolName, detail) {
               toolLog.push('- `' + toolName + '`' + (detail ? (' ' + detail) : ''));
               if (block.turns[pendingIdx]) {
@@ -5625,6 +5689,7 @@
         var cls = extraClass ? (' ' + extraClass) : '';
         var label = geminiIsMinimized ? 'Maximize (85%)' : 'Minimize (40%)';
         return '<div class="gemini-window-actions' + cls + '">' +
+          getBackendBtnHtml(popupBackend, '') +
           '<button type="button" class="gemini-dock-btn" aria-label="Switch to inline widget" title="Switch to inline widget">' +
             getDockInlineSvg() +
           '</button>' +
@@ -5649,6 +5714,15 @@
         document.querySelectorAll('#gemini-ask-overlay .gemini-dock-btn').forEach(function (btn) {
           btn.innerHTML = dockSvg;
         });
+        var isAgy = popupBackend === 'agy';
+        document.querySelectorAll('#gemini-ask-overlay .gemini-backend-btn').forEach(function (btn) {
+          btn.textContent = isAgy ? 'agy' : 'Gemini';
+          btn.classList.toggle('is-agy', isAgy);
+        });
+        var inp = document.getElementById('gemini-ask-input');
+        if (inp) {
+          inp.placeholder = isAgy ? 'Ask agy (question or edit)...' : 'Ask Gemini (question or edit)...';
+        }
       }
 
       function renderGeminiMessages() {
@@ -6015,7 +6089,8 @@
         var followupPromise;
         if (useAgy) {
           var toolLog = [];
-          var agyPrompt = popupSys + '\n\n=== USER FOLLOW-UP ===\n' + q;
+          var priorPopupCtx = popupAgyConvId ? '' : formatPriorTurnsForAgy(geminiChatTurns, pendingIdx);
+          var agyPrompt = popupSys + priorPopupCtx + '\n\n=== USER FOLLOW-UP ===\n' + q;
           followupPromise = callAgyBridge(agyPrompt, popupAgyConvId, function (toolName, detail) {
             var entry = '- `' + toolName + '`' + (detail ? (' ' + detail) : '');
             toolLog.push(entry);
@@ -6375,6 +6450,14 @@
         /* Popup events */
         var ov = document.getElementById('gemini-ask-overlay');
         ov.addEventListener('click', function (e) {
+          if (e.target.closest && e.target.closest('.gemini-backend-btn')) {
+            e.preventDefault();
+            popupBackend = popupBackend === 'agy' ? 'gemini' : 'agy';
+            updateGeminiSizeButtons();
+            var inpFocus = document.getElementById('gemini-ask-input');
+            if (inpFocus) { inpFocus.focus(); }
+            return;
+          }
           if (e.target.closest && e.target.closest('.gemini-dock-btn')) {
             e.preventDefault();
             dockPopupInline();
