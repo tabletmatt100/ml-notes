@@ -367,7 +367,7 @@ function initEvents() {
   document.addEventListener('keydown', function (e) {
     var mod = e.ctrlKey || e.metaKey;
 
-    /* Escape closes popup or sidebar */
+    /* Escape closes popup, sidebar, or last created inline AI convo */
     if (e.key === 'Escape') {
       if (isGeminiPopupOpen()) {
         e.preventDefault();
@@ -377,6 +377,10 @@ function initEvents() {
       if (isSidebarOpen() || isSourcesSidebarOpen()) {
         e.preventDefault();
         closeAllSidebars();
+        return;
+      }
+      if (closeLastCreatedQaBlock()) {
+        e.preventDefault();
         return;
       }
     }

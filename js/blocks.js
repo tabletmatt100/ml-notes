@@ -311,6 +311,50 @@ function findBlockLoc(tab, blockId) {
   return findBlockLocInList(tab.blocks, blockId, null, -1);
 }
 
+function findLastCreatedQaInList(list, best) {
+  if (!Array.isArray(list)) { return best; }
+  for (var i = 0; i < list.length; i++) {
+    var b = list[i];
+    if (b.type === 'qa') {
+      var ts = typeof b.createdAt === 'number' ? b.createdAt : 0;
+      if (!best || ts >= best.ts) {
+        best = { list: list, index: i, block: b, ts: ts };
+      }
+    } else if (b.type === 'tabs' && Array.isArray(b.tabs)) {
+      for (var t = 0; t < b.tabs.length; t++) {
+        best = findLastCreatedQaInList(b.tabs[t].blocks, best);
+      }
+    } else if (b.type === 'details' && Array.isArray(b.blocks)) {
+      best = findLastCreatedQaInList(b.blocks, best);
+    }
+  }
+  return best;
+}
+
+function closeLastCreatedQaBlock() {
+  var doc = getActiveDoc();
+  var tab = getActiveTab(doc);
+  if (!tab || !Array.isArray(tab.blocks)) { return false; }
+  var best = findLastCreatedQaInList(tab.blocks, null);
+  if (!best) { return false; }
+  var activeEl = document.activeElement;
+  var activeWrap = activeEl && activeEl.closest ? activeEl.closest('[data-block-id]') : null;
+  var wasInRemoved = Boolean(activeWrap && activeWrap.dataset.blockId === best.block.id);
+
+  pushUndo(doc, 'Remove AI widget', false);
+  best.list.splice(best.index, 1);
+  if (best.list.length === 0) {
+    best.list.push({ id: uid('b'), type: 'text', text: '', createdAt: Date.now() });
+  }
+  saveState();
+  if (wasInRemoved || !activeWrap) {
+    renderEditor({ blockId: best.list[Math.max(0, best.index - 1)].id, caret: 'end' });
+  } else {
+    rerenderPreservingFocus();
+  }
+  return true;
+}
+
 function renderEditor(focusTarget) {
   var container = document.getElementById('editor-container');
   if (!container) { return; }
@@ -1446,14 +1490,8 @@ function buildQaBlock(block, idx, tab) {
     if (!loc) { return; }
     if (e.key === 'Escape') {
       e.preventDefault();
-      if (loc.index < loc.list.length - 1) {
-        focusBlock(loc.list[loc.index + 1].id, 'start');
-      } else {
-        var nb = { id: uid('b'), type: 'text', text: '', createdAt: Date.now() };
-        loc.list.push(nb);
-        saveState();
-        renderEditor({ blockId: nb.id, caret: 0 });
-      }
+      e.stopPropagation();
+      removeThisQaBlock();
     } else if (e.key === 'ArrowUp' && !inp.value && loc.index > 0) {
       e.preventDefault();
       focusBlock(loc.list[loc.index - 1].id, 'end');
