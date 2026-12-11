@@ -579,10 +579,17 @@ function handleAiResult(docId, tabId, triggerBlockId, reqId, reqStartTime, promp
       }
       saveState();
       if (doc.id === state.activeDocId && tab.id === doc.activeTabId) {
-        renderEditor({ blockId: qaBlock.id, caret: 'end' });
-        var qaEl = document.querySelector('[data-block-id="' + qaBlock.id + '"]');
-        if (qaEl && qaEl.scrollIntoView) {
-          qaEl.scrollIntoView({ block: 'nearest' });
+        var userTypedWhileWaiting = typeof lastUserInputAt === 'number' && lastUserInputAt > reqStartTime;
+        var activeEl = document.activeElement;
+        var inOverlay = Boolean(activeEl && activeEl.closest && activeEl.closest('#gemini-ask-overlay, #sidebar, #sources-sidebar'));
+        if (userTypedWhileWaiting || inOverlay) {
+          rerenderPreservingFocus();
+        } else {
+          renderEditor({ blockId: qaBlock.id, caret: 'end' });
+          var qaEl = document.querySelector('[data-block-id="' + qaBlock.id + '"]');
+          if (qaEl && qaEl.scrollIntoView) {
+            qaEl.scrollIntoView({ block: 'nearest' });
+          }
         }
       }
       if (savedSourceCount > 0) {

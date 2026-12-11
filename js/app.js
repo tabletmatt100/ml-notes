@@ -208,7 +208,12 @@ function renderAll() {
 }
 
 /* ---------- Global Event Listeners & Keyboard Shortcuts ---------- */
+var lastUserInputAt = 0;
+
 function initEvents() {
+  document.addEventListener('input', function () {
+    lastUserInputAt = Date.now();
+  }, true);
   document.getElementById('sidebar-toggle-btn').addEventListener('click', toggleSidebar);
   document.getElementById('close-sidebar-btn').addEventListener('click', function () { closeSidebar(); });
   document.getElementById('sources-toggle-btn').addEventListener('click', toggleSourcesSidebar);
