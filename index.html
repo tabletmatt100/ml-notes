@@ -153,6 +153,12 @@
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
+      cursor: pointer;
+    }
+
+    .ai-status:hover {
+      background: var(--surface-2);
+      color: var(--text);
     }
 
     .ai-status.visible {
@@ -1835,6 +1841,7 @@
       var geminiIsMinimized = false;
       var popupBackend = 'gemini'; /* 'gemini' | 'agy' */
       var popupAgyConvId = '';
+      var lastEditSessions = {}; /* docId -> { backend, agyConvId, turns } */
       var AGY_BRIDGE_BASE = (location.hostname === '127.0.0.1' || location.hostname === 'localhost')
         ? ''
         : 'http://127.0.0.1:8766';
@@ -3787,15 +3794,11 @@
 
           var doc = getActiveDoc();
           var curTab = getActiveTab(doc);
+          var popupSys = buildPopupSystemPrompt(useAgy, doc, curTab);
           var reqP;
           if (useAgy) {
             var toolLog = [];
-            var agyPrompt =
-              'Follow-up question from the user in an inline Q&A widget in their ML notes (reply concisely in plain English with $...$ LaTeX; use tools SPARINGLY—only call search_web if genuinely unsure about a niche paper or exact formula; do NOT edit files on disk; reply in normal markdown, NOT JSON):\n\n' +
-              q;
-            if (!block.agyConvId) {
-              agyPrompt = serializeTabForAi(doc, curTab) + '\n\n' + agyPrompt;
-            }
+            var agyPrompt = popupSys + '\n\n=== USER FOLLOW-UP ===\n' + q;
             reqP = callAgyBridge(agyPrompt, block.agyConvId || '', function (toolName, detail) {
               toolLog.push('- `' + toolName + '`' + (detail ? (' ' + detail) : ''));
               if (block.turns[pendingIdx]) {
@@ -3807,11 +3810,6 @@
               return res;
             });
           } else {
-            var sysPrompt =
-              'You are a concise, direct ML & math tutor helping the user with their notes. ' +
-              'You have URL Context enabled—read any URL the user shares or in ATTACHED REFERENCE SOURCES. ' +
-              'Answer directly in plain English with concrete numbers when helpful. Use $...$ or $$...$$ for LaTeX math.\n\n' +
-              serializeTabForAi(doc, curTab);
             var contents = [];
             for (var i = 0; i < pendingIdx; i++) {
               var t = block.turns[i];
@@ -3821,12 +3819,25 @@
               }
             }
             contents.push({ role: 'user', parts: [{ text: q }] });
-            reqP = callGeminiGenerate(GEMINI_MODEL_PRIMARY, apiKey, sysPrompt, contents, 1, { useTools: true, jsonMode: false });
+            reqP = callGeminiGenerate(GEMINI_MODEL_PRIMARY, apiKey, popupSys, contents, 1, { useTools: true, jsonMode: true });
           }
 
           reqP.then(function (res) {
-            if (block.turns[pendingIdx]) {
-              block.turns[pendingIdx] = { q: q, a: res.text, sources: res.sources || [] };
+            var parsed = parseJsonFromGemini(res.text);
+            if (parsed && parsed.action === 'edit' && Array.isArray(parsed.ops)) {
+              var editSummary = applyPopupEditOps(doc, curTab, parsed, q);
+              if (block.turns[pendingIdx]) {
+                block.turns[pendingIdx] = { q: q, a: '**Edited:** ' + editSummary + ' *(Ctrl+Z to undo)*', sources: res.sources || [] };
+              }
+            } else {
+              if (parsed && Array.isArray(parsed.save_sources) && parsed.save_sources.length > 0) {
+                addSourcesToDoc(doc, parsed.save_sources);
+                renderDocSources();
+              }
+              var ansText = (parsed && typeof parsed.answer === 'string') ? parsed.answer : res.text;
+              if (block.turns[pendingIdx]) {
+                block.turns[pendingIdx] = { q: q, a: ansText, sources: res.sources || [] };
+              }
             }
             saveState();
           }).catch(function (err) {
@@ -5307,7 +5318,17 @@
             renderSubtabs();
             rerenderPreservingFocus();
           }
-          showStatus('AI: ' + (parsed.summary || 'Edited') + ' · Ctrl+Z undo', false, 4000);
+          var editSum = parsed.summary || 'Edited';
+          lastEditSessions[doc.id] = {
+            backend: backend === 'agy' ? 'agy' : 'gemini',
+            agyConvId: agyConvId || '',
+            turns: [{
+              q: promptText,
+              a: '**Edited:** ' + editSum + ' *(Ctrl+Z to undo, or ask below to tweak it)*',
+              sources: []
+            }]
+          };
+          showStatus('AI: ' + editSum + ' · Ctrl+; follow up', false, 5000);
         }
       }
 
@@ -5774,6 +5795,127 @@
         if (lastText) { focusBlock(lastText.id, 'end'); }
       }
 
+      function buildPopupSystemPrompt(isAgy, doc, tab) {
+        return [
+          'You are an intelligent ML & math tutor and document editor embedded in a keyboard-first notetaker.',
+          'You are conversing with the user inside a follow-up popup with full access to their current document blocks ([b-xxx]).',
+          '',
+          'DECIDE INTENT:',
+          '1. If the user is asking a QUESTION or explanation, return {"action": "answer", "answer": "Concise plain-English answer with $...$ / $$...$$ LaTeX"}.',
+          '2. If the user is asking to MODIFY, FIX, UPDATE, INSERT INTO, OR REORGANIZE the document (e.g. "fix that equation", "change the graph x-axis to -10 to 10", "put that in the doc", "add a column to the table"), return {"action": "edit", "summary": "Short 3-6 word summary", "ops": [...]}.',
+          '',
+          'AVAILABLE OPS (for action="edit"):',
+          '- {"op": "replace", "blockId": "b-...", "blocks": [BLOCK, ...]}',
+          '- {"op": "insert_after", "blockId": "b-...", "blocks": [BLOCK, ...]}',
+          '- {"op": "append", "blocks": [BLOCK, ...]}  (appends blocks to the end of the document)',
+          '- {"op": "delete", "blockId": "b-..."}',
+          '- {"op": "replace_tab", "blocks": [BLOCK, ...]}',
+          '',
+          'BLOCK SCHEMAS:',
+          '- {"type": "text", "text": "..."}',
+          '- {"type": "math", "tex": "..."}  (display LaTeX WITHOUT $$)',
+          '- {"type": "table", "headers": [...], "rows": [[...]]}',
+          '- {"type": "tabs", "tabs": [{"title": "...", "blocks": [...]}]}',
+          '- {"type": "details", "summary": "...", "open": false, "blocks": [...]}',
+          '- {"type": "graph", "title": "...", "xLabel": "x", "yLabel": "y", "xMin": -5, "xMax": 5, "yMin": -1, "yMax": 2, "series": [{"label": "...", "fn": "...", "style": "solid"}]}',
+          '- {"type": "html", "title": "...", "html": "..."}',
+          '- {"type": "code", "lang": "python", "code": "..."}',
+          '',
+          'TOOLS & RULES:',
+          isAgy
+            ? '- Use tools SPARINGLY—only call search_web if genuinely unsure about a niche paper or exact formula. Do NOT create or edit files on disk. Optionally include "save_sources": [{"title": "...", "url": "...", "summary": "..."}].'
+            : '- You have URL Context enabled—read any URL in the prompt or ATTACHED REFERENCE SOURCES when helpful.',
+          '- Output STRICT JSON ONLY (no markdown fences, no commentary outside JSON). Escape LaTeX backslashes properly for JSON (e.g. "\\\\frac{1}{\\\\sqrt{d_k}}").',
+          '',
+          serializeTabForAi(doc, tab)
+        ].join('\n');
+      }
+
+      function applyPopupEditOps(doc, tab, parsed, promptText) {
+        if (!doc || !tab || !Array.isArray(parsed.ops)) { return ''; }
+        var preSnap = clone({ title: doc.title, activeTabId: doc.activeTabId, tabs: doc.tabs });
+        stripStalePendingFlags({ docs: [preSnap] });
+        if (!undoStacks[doc.id]) { undoStacks[doc.id] = []; }
+        undoStacks[doc.id].push({
+          snapshot: preSnap,
+          label: 'AI: ' + (parsed.summary || promptText.slice(0, 32)),
+          isAi: true
+        });
+        if (undoStacks[doc.id].length > MAX_UNDO) { undoStacks[doc.id].shift(); }
+        redoStacks[doc.id] = [];
+
+        parsed.ops.forEach(function (op) {
+          if (!op || !op.op) { return; }
+          if (op.op === 'replace' && op.blockId) {
+            var loc1 = findBlockLoc(tab, op.blockId);
+            if (loc1) {
+              var newBlks = normalizeBlocks(op.blocks);
+              loc1.list.splice.apply(loc1.list, [loc1.index, 1].concat(newBlks));
+            }
+          } else if (op.op === 'insert_after' && op.blockId) {
+            var loc2 = findBlockLoc(tab, op.blockId);
+            if (loc2) {
+              var newBlks2 = normalizeBlocks(op.blocks);
+              loc2.list.splice.apply(loc2.list, [loc2.index + 1, 0].concat(newBlks2));
+            }
+          } else if (op.op === 'append') {
+            var appBlks = normalizeBlocks(op.blocks);
+            tab.blocks = tab.blocks.concat(appBlks);
+          } else if (op.op === 'delete' && op.blockId) {
+            var loc3 = findBlockLoc(tab, op.blockId);
+            if (loc3) {
+              loc3.list.splice(loc3.index, 1);
+              if (loc3.list.length === 0) {
+                loc3.list.push({ id: uid('b'), type: 'text', text: '', createdAt: Date.now() });
+              }
+            }
+          } else if (op.op === 'replace_tab') {
+            tab.blocks = normalizeBlocks(op.blocks);
+          }
+        });
+
+        if (tab.blocks.length === 0) {
+          tab.blocks.push({ id: uid('b'), type: 'text', text: '', createdAt: Date.now() });
+        }
+        var lastB = tab.blocks[tab.blocks.length - 1];
+        if (lastB && lastB.type !== 'text') {
+          tab.blocks.push({ id: uid('b'), type: 'text', text: '', createdAt: Date.now() });
+        }
+        renumberOrderedLists(tab.blocks);
+        if (Array.isArray(parsed.save_sources) && parsed.save_sources.length > 0) {
+          addSourcesToDoc(doc, parsed.save_sources);
+          renderDocSources();
+        }
+        saveState();
+        if (doc.id === state.activeDocId) {
+          renderSubtabs();
+          renderEditor();
+        }
+        var sum = parsed.summary || 'Updated document';
+        showStatus('AI: ' + sum + ' · Ctrl+Z undo', false, 4000);
+        return sum;
+      }
+
+      function reopenLastEditConvo() {
+        var doc = getActiveDoc();
+        var sess = lastEditSessions[doc.id];
+        if (!sess || !Array.isArray(sess.turns) || sess.turns.length === 0) { return false; }
+        captureEditorFocus();
+        geminiChatTurns = clone(sess.turns);
+        geminiPageIdx = geminiChatTurns.length - 1;
+        popupBackend = sess.backend === 'agy' ? 'agy' : 'gemini';
+        popupAgyConvId = sess.agyConvId || '';
+        var ov = document.getElementById('gemini-ask-overlay');
+        if (ov) { ov.classList.add('open'); }
+        var inp = document.getElementById('gemini-ask-input');
+        if (inp) {
+          inp.placeholder = popupBackend === 'agy' ? 'Follow up with agy (question or edit)...' : 'Follow up (question or edit)...';
+        }
+        renderGeminiMessages();
+        if (inp) { setTimeout(function () { inp.focus(); }, 10); }
+        return true;
+      }
+
       function toggleGeminiPopupFocus() {
         var ov = document.getElementById('gemini-ask-overlay');
         var inp = document.getElementById('gemini-ask-input');
@@ -5784,6 +5926,9 @@
           if (inp) { inp.blur(); }
           restoreEditorFocus();
         } else {
+          if (!isGeminiPopupOpen() && geminiChatTurns.length === 0 && reopenLastEditConvo()) {
+            return;
+          }
           captureEditorFocus();
           if (ov && !ov.classList.contains('open')) {
             ov.classList.add('open');
@@ -5870,16 +6015,12 @@
 
         var doc = getActiveDoc();
         var tab = getActiveTab(doc);
+        var popupSys = buildPopupSystemPrompt(useAgy, doc, tab);
 
         var followupPromise;
         if (useAgy) {
           var toolLog = [];
-          var agyPrompt =
-            'Follow-up question from the user in their ML notes popup (reply concisely in plain English with $...$ LaTeX; use tools SPARINGLY—only call search_web if genuinely unsure about a niche paper or exact formula; do NOT edit files on disk; reply in normal markdown, NOT JSON):\n\n' +
-            q;
-          if (!popupAgyConvId) {
-            agyPrompt = serializeTabForAi(doc, tab) + '\n\n' + agyPrompt;
-          }
+          var agyPrompt = popupSys + '\n\n=== USER FOLLOW-UP ===\n' + q;
           followupPromise = callAgyBridge(agyPrompt, popupAgyConvId, function (toolName, detail) {
             var entry = '- `' + toolName + '`' + (detail ? (' ' + detail) : '');
             toolLog.push(entry);
@@ -5892,13 +6033,6 @@
             return res;
           });
         } else {
-          var sysPrompt =
-            'You are a concise, direct ML & math tutor helping the user with their notes. ' +
-            'You have URL Context enabled—read any URL the user shares. If you are unsure about a niche paper without a URL, say so honestly instead of guessing. ' +
-            'Answer directly in plain English with concrete numbers when helpful. Use $...$ or $$...$$ for LaTeX math. ' +
-            'Keep answers compact and easy to scan on an E-ink screen.\n\n' +
-            serializeTabForAi(doc, tab);
-
           var contents = [];
           for (var i = 0; i < pendingIdx; i++) {
             var t = geminiChatTurns[i];
@@ -5908,13 +6042,36 @@
             }
           }
           contents.push({ role: 'user', parts: [{ text: q }] });
-          followupPromise = callGeminiGenerate(GEMINI_MODEL_PRIMARY, apiKey, sysPrompt, contents, 1, { useTools: true, jsonMode: false });
+          followupPromise = callGeminiGenerate(GEMINI_MODEL_PRIMARY, apiKey, popupSys, contents, 1, { useTools: true, jsonMode: true });
         }
 
         followupPromise
           .then(function (res) {
-            if (geminiChatTurns[pendingIdx]) {
-              geminiChatTurns[pendingIdx] = { q: q, a: res.text, sources: res.sources || [] };
+            var parsed = parseJsonFromGemini(res.text);
+            if (parsed && parsed.action === 'edit' && Array.isArray(parsed.ops)) {
+              var editSummary = applyPopupEditOps(doc, tab, parsed, q);
+              if (geminiChatTurns[pendingIdx]) {
+                geminiChatTurns[pendingIdx] = {
+                  q: q,
+                  a: '**Edited:** ' + editSummary + ' *(Ctrl+Z to undo)*',
+                  sources: res.sources || []
+                };
+              }
+              lastEditSessions[doc.id] = {
+                backend: useAgy ? 'agy' : 'gemini',
+                agyConvId: popupAgyConvId || '',
+                turns: clone(geminiChatTurns)
+              };
+            } else {
+              if (parsed && Array.isArray(parsed.save_sources) && parsed.save_sources.length > 0) {
+                addSourcesToDoc(doc, parsed.save_sources);
+                saveState();
+                renderDocSources();
+              }
+              var ansText = (parsed && typeof parsed.answer === 'string') ? parsed.answer : res.text;
+              if (geminiChatTurns[pendingIdx]) {
+                geminiChatTurns[pendingIdx] = { q: q, a: ansText, sources: res.sources || [] };
+              }
             }
           })
           .catch(function (err) {
@@ -6142,6 +6299,9 @@
           showStatus('Added source to doc', false, 2400);
         });
         document.getElementById('undo-btn').addEventListener('click', performUndo);
+        document.getElementById('ai-status').addEventListener('click', function () {
+          reopenLastEditConvo();
+        });
         document.getElementById('inline-answer-toggle').addEventListener('click', toggleInlineAnswers);
         document.getElementById('font-dec-btn').addEventListener('click', function () { changeFontSize(-1); });
         document.getElementById('font-inc-btn').addEventListener('click', function () { changeFontSize(1); });
