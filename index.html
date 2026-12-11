@@ -1398,6 +1398,7 @@
         <span class="kbd">Ctrl+Z</span><span>Undo (incl. AI)</span>
         <span class="kbd">Ctrl+/-</span><span>Font size</span>
       </div>
+      <button type="button" class="sidebar-key-btn" id="sync-now-btn">GitHub Sync</button>
       <button type="button" class="sidebar-key-btn" id="api-key-btn">Set Gemini API Key</button>
     </div>
   </aside>
@@ -1434,6 +1435,9 @@
       /* ---------- Constants & Storage Keys ---------- */
       var STORAGE_KEY = 'ml_notes_app_v1';
       var GEMINI_API_KEY_STORAGE = 'matt_learning_gemini_api_key';
+      var GIST_TOKEN_KEY = 'matt_learning_gist_token';
+      var GIST_ID = 'b270eaafff8dc051eca22cc33b394235';
+      var GIST_NOTES_FILE = 'ml_notes_state.json';
       var GEMINI_MODEL_PRIMARY = 'gemini-3.5-flash-lite';
       var GEMINI_MODEL_FALLBACK = 'gemini-3.1-flash-lite';
       var MIN_FONT = 13;
@@ -1578,6 +1582,18 @@
         ? ''
         : 'http://127.0.0.1:8766';
 
+      function getGistToken() {
+        try { return (localStorage.getItem(GIST_TOKEN_KEY) || '').trim(); } catch (e) { return ''; }
+      }
+
+      function setGistToken(tok) {
+        try {
+          if (tok && tok.trim()) { localStorage.setItem(GIST_TOKEN_KEY, tok.trim()); }
+          else { localStorage.removeItem(GIST_TOKEN_KEY); }
+        } catch (e) {}
+        updateSyncButtonLabel();
+      }
+
       function loadState() {
         try {
           var raw = localStorage.getItem(STORAGE_KEY);
@@ -1586,18 +1602,188 @@
             if (parsed && Array.isArray(parsed.docs) && parsed.docs.length > 0) {
               state = parsed;
               if (!state.fontSize) { state.fontSize = 18; }
+              if (!state.updatedAt) { state.updatedAt = new Date().toISOString(); }
               if (!getDocById(state.activeDocId)) { state.activeDocId = state.docs[0].id; }
               return;
             }
           }
         } catch (e) {}
         state = createDefaultState();
+        /* Mark brand-new default state with epoch 0 so remote Gist notes win on a fresh device like Palma 3 */
+        state.updatedAt = '1970-01-01T00:00:00.000Z';
       }
 
-      function saveState() {
+      var gistPushTimer = null;
+      var gistSyncInFlight = false;
+      var gistLastSyncLabel = '';
+
+      function saveState(skipGistSchedule) {
+        if (!skipGistSchedule) {
+          state.updatedAt = new Date().toISOString();
+        }
         try {
           localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
         } catch (e) {}
+        if (!skipGistSchedule) {
+          scheduleGistPush();
+        }
+      }
+
+      function cleanStateForSync(st) {
+        var copy = clone(st);
+        (copy.docs || []).forEach(function (d) {
+          (d.tabs || []).forEach(function (t) {
+            (t.blocks || []).forEach(function (b) {
+              delete b.pendingAi;
+              delete b.pendingBackend;
+              if (b.type === 'tabs' && Array.isArray(b.tabs)) {
+                b.tabs.forEach(function (sub) {
+                  (sub.blocks || []).forEach(function (sb) {
+                    delete sb.pendingAi;
+                    delete sb.pendingBackend;
+                  });
+                });
+              }
+              if (b.type === 'details' && Array.isArray(b.blocks)) {
+                b.blocks.forEach(function (db) {
+                  delete db.pendingAi;
+                  delete db.pendingBackend;
+                });
+              }
+            });
+          });
+        });
+        return copy;
+      }
+
+      function updateSyncButtonLabel(overrideText) {
+        var btn = document.getElementById('sync-now-btn');
+        if (!btn) { return; }
+        if (overrideText) {
+          btn.textContent = overrideText;
+          return;
+        }
+        if (!getGistToken()) {
+          btn.textContent = 'Connect GitHub Sync';
+        } else if (gistLastSyncLabel) {
+          btn.textContent = 'GitHub Sync (' + gistLastSyncLabel + ')';
+        } else {
+          btn.textContent = 'Sync to GitHub Now';
+        }
+      }
+
+      function scheduleGistPush() {
+        if (!getGistToken()) { return; }
+        if (gistPushTimer) { clearTimeout(gistPushTimer); }
+        gistPushTimer = setTimeout(function () {
+          gistPushTimer = null;
+          pushNotesToGist(false);
+        }, 1800);
+      }
+
+      function pushNotesToGist(showToast) {
+        var tok = getGistToken();
+        if (!tok) { return Promise.resolve(false); }
+        if (gistSyncInFlight) { return Promise.resolve(false); }
+        gistSyncInFlight = true;
+        updateSyncButtonLabel('Syncing...');
+        var payload = cleanStateForSync(state);
+        if (!payload.updatedAt || payload.updatedAt === '1970-01-01T00:00:00.000Z') {
+          payload.updatedAt = new Date().toISOString();
+          state.updatedAt = payload.updatedAt;
+          try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); } catch (e) {}
+        }
+        var filesObj = {};
+        filesObj[GIST_NOTES_FILE] = { content: JSON.stringify(payload, null, 2) };
+        return fetch('https://api.github.com/gists/' + GIST_ID, {
+          method: 'PATCH',
+          headers: {
+            'Authorization': 'token ' + tok,
+            'Accept': 'application/vnd.github+json',
+            'Content-Type': 'application/json'
+          },
+          body: JSON.stringify({ files: filesObj })
+        }).then(function (res) {
+          if (!res.ok) { throw new Error('GitHub HTTP ' + res.status); }
+          var t = new Date();
+          gistLastSyncLabel = t.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+          if (showToast) { showStatus('Synced notes to GitHub', false, 2600); }
+          return true;
+        }).catch(function (err) {
+          if (showToast) { showStatus('Sync error: ' + (err.message || 'failed'), false, 4000); }
+          return false;
+        }).then(function (ok) {
+          gistSyncInFlight = false;
+          updateSyncButtonLabel();
+          return ok;
+        });
+      }
+
+      function syncNotesWithGist(showToast) {
+        var tok = getGistToken();
+        if (!tok) {
+          updateSyncButtonLabel();
+          return Promise.resolve(false);
+        }
+        if (gistSyncInFlight) { return Promise.resolve(false); }
+        gistSyncInFlight = true;
+        updateSyncButtonLabel('Syncing...');
+        return fetch('https://api.github.com/gists/' + GIST_ID, {
+          headers: {
+            'Authorization': 'token ' + tok,
+            'Accept': 'application/vnd.github+json'
+          },
+          cache: 'no-store'
+        }).then(function (res) {
+          if (!res.ok) { throw new Error('GitHub HTTP ' + res.status); }
+          return res.json();
+        }).then(function (gist) {
+          var fileEntry = gist && gist.files && gist.files[GIST_NOTES_FILE];
+          var remoteRaw = fileEntry && fileEntry.content;
+          var remoteState = null;
+          if (remoteRaw) {
+            try { remoteState = JSON.parse(remoteRaw); } catch (e) {}
+          }
+          var localTs = Date.parse(state.updatedAt || '1970-01-01T00:00:00.000Z') || 0;
+          var remoteTs = (remoteState && remoteState.updatedAt) ? (Date.parse(remoteState.updatedAt) || 0) : 0;
+
+          if (!remoteState || !Array.isArray(remoteState.docs) || remoteState.docs.length === 0) {
+            /* First time syncing: upload current localStorage notes to GitHub */
+            gistSyncInFlight = false;
+            return pushNotesToGist(showToast);
+          }
+
+          if (localTs > remoteTs) {
+            /* Local is newer -> push local notes to GitHub */
+            gistSyncInFlight = false;
+            return pushNotesToGist(showToast);
+          }
+
+          if (remoteTs > localTs) {
+            /* Remote is newer (e.g. edited on Go 10.3, now viewing on Palma 3) -> pull remote */
+            state = remoteState;
+            if (!state.fontSize) { state.fontSize = 18; }
+            if (!getDocById(state.activeDocId)) { state.activeDocId = state.docs[0].id; }
+            saveState(true);
+            focusedBlockId = null;
+            renderAll();
+            var t = new Date();
+            gistLastSyncLabel = t.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+            if (showToast) { showStatus('Pulled latest notes from GitHub', false, 2600); }
+          } else {
+            var t2 = new Date();
+            gistLastSyncLabel = t2.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+            if (showToast) { showStatus('Notes already up to date', false, 2200); }
+          }
+          gistSyncInFlight = false;
+          updateSyncButtonLabel();
+          return true;
+        }).catch(function (err) {
+          gistSyncInFlight = false;
+          updateSyncButtonLabel();
+          if (showToast) { showStatus('Sync error: ' + (err.message || 'failed'), false, 4000); }
+          return false;
+        });
       }
 
       function getDocById(id) {
@@ -1725,18 +1911,18 @@
       }
 
       /* ---------- Font Size ---------- */
-      function applyFontSize() {
+      function applyFontSize(persist) {
         var sz = Math.max(MIN_FONT, Math.min(MAX_FONT, state.fontSize || 18));
         state.fontSize = sz;
         document.documentElement.style.setProperty('--editor-font-size', sz + 'px');
         var lbl = document.getElementById('font-size-label');
         if (lbl) { lbl.textContent = String(sz); }
-        saveState();
+        if (persist) { saveState(); }
       }
 
       function changeFontSize(delta) {
         state.fontSize = Math.max(MIN_FONT, Math.min(MAX_FONT, (state.fontSize || 18) + delta));
-        applyFontSize();
+        applyFontSize(true);
         resizeAllTextareas();
       }
 
@@ -4775,6 +4961,7 @@
         renderSubtabs();
         renderEditor();
         updateApiKeyButtonLabel();
+        updateSyncButtonLabel();
       }
 
       /* ---------- Global Event Listeners & Keyboard Shortcuts ---------- */
@@ -4786,6 +4973,22 @@
         document.getElementById('undo-btn').addEventListener('click', performUndo);
         document.getElementById('font-dec-btn').addEventListener('click', function () { changeFontSize(-1); });
         document.getElementById('font-inc-btn').addEventListener('click', function () { changeFontSize(1); });
+
+        document.getElementById('sync-now-btn').addEventListener('click', function () {
+          var tok = getGistToken();
+          if (!tok) {
+            var entered = window.prompt('Paste your GitHub token (with gist scope, saved ONLY to localStorage):', '');
+            if (!entered || !entered.trim()) { return; }
+            setGistToken(entered.trim());
+          }
+          syncNotesWithGist(true);
+        });
+
+        document.addEventListener('visibilitychange', function () {
+          if (!document.hidden && getGistToken()) {
+            syncNotesWithGist(false);
+          }
+        });
 
         document.getElementById('api-key-btn').addEventListener('click', function () {
           var cur = getGeminiApiKey();
@@ -5070,6 +5273,7 @@
         initEvents();
         initEinkCaret();
         renderAll();
+        syncNotesWithGist(true);
         /* Wait briefly for deferred KaTeX to finish loading, then re-render math cleanly */
         var katexTries = 0;
         var katexTimer = setInterval(function () {
