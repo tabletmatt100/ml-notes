@@ -1814,6 +1814,24 @@
           }
 
           if (localTs > remoteTs) {
+            /* Safety guard: never auto-overwrite a richer remote Gist with a 1-doc starter state */
+            var localIsStarter = state.docs.length === 1 && (state.docs[0].title === 'ML Learning Notes' || state.docs[0].title === 'Untitled note');
+            var remoteHasMore = remoteState.docs.length > state.docs.length;
+            if (localIsStarter && remoteHasMore) {
+              /* Pull remote instead of wiping it */
+              state = remoteState;
+              if (!state.fontSize) { state.fontSize = 18; }
+              if (!getDocById(state.activeDocId)) { state.activeDocId = state.docs[0].id; }
+              saveState(true);
+              focusedBlockId = null;
+              renderAll();
+              var tsSafe = new Date();
+              gistLastSyncLabel = tsSafe.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+              if (showToast) { showStatus('Pulled notes from GitHub', false, 2600); }
+              gistSyncInFlight = false;
+              updateSyncButtonLabel();
+              return true;
+            }
             /* Local is newer -> push local notes to GitHub */
             gistSyncInFlight = false;
             return pushNotesToGist(showToast);
