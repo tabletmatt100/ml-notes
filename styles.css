@@ -207,62 +207,6 @@ html, body {
   user-select: none;
 }
 
-/* Slide Toggle: Popup vs Inline AI Answers */
-.inline-toggle-wrap {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  background: var(--surface);
-  padding: 3px 8px;
-  border-radius: 999px;
-  cursor: pointer;
-  user-select: none;
-  border: none;
-  color: var(--muted);
-  font-family: var(--font-ui);
-  font-size: 11.5px;
-  font-weight: 500;
-  height: 32px;
-}
-
-.inline-toggle-wrap:hover {
-  background: var(--surface-2);
-  color: var(--text);
-}
-
-.inline-toggle-wrap[aria-checked="true"] {
-  color: var(--text);
-}
-
-.slide-track {
-  position: relative;
-  width: 30px;
-  height: 16px;
-  border-radius: 999px;
-  background: #cccccc;
-  transition: background 0.14s ease;
-  flex-shrink: 0;
-}
-
-.inline-toggle-wrap[aria-checked="true"] .slide-track {
-  background: #111111;
-}
-
-.slide-thumb {
-  position: absolute;
-  top: 2px;
-  left: 2px;
-  width: 12px;
-  height: 12px;
-  border-radius: 50%;
-  background: #ffffff;
-  transition: transform 0.14s ease;
-}
-
-.inline-toggle-wrap[aria-checked="true"] .slide-thumb {
-  transform: translateX(14px);
-}
-
 /* ---------- In-Document Sub-Tabs ---------- */
 .subtab-bar {
   display: none;

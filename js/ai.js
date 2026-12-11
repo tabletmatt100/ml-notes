@@ -510,20 +510,6 @@ function markdownAnswerToBlocks(raw) {
   return out;
 }
 
-function updateInlineAnswerToggleUI() {
-  var btn = document.getElementById('inline-answer-toggle');
-  if (!btn) { return; }
-  var on = Boolean(state && state.inlineAnswers);
-  btn.setAttribute('aria-checked', on ? 'true' : 'false');
-}
-
-function toggleInlineAnswers() {
-  state.inlineAnswers = !state.inlineAnswers;
-  updateInlineAnswerToggleUI();
-  saveState();
-  showStatus(state.inlineAnswers ? 'AI answers: Inline in doc' : 'AI answers: Popup', false, 2000);
-}
-
 function handleAiResult(docId, tabId, triggerBlockId, reqId, reqStartTime, promptText, parsed, sources, backend, agyConvId) {
   if (cancelledAiReqs[reqId]) {
     delete cancelledAiReqs[reqId];
@@ -559,7 +545,7 @@ function handleAiResult(docId, tabId, triggerBlockId, reqId, reqStartTime, promp
   if (parsed.action === 'answer') {
     var displaySources = persisted.displaySources;
 
-    if (state.inlineAnswers && tab) {
+    if (tab) {
       /* Insert the interactive Q&A popup widget inline in place of the trigger line (undoable) */
       var preAnsSnap = clone({ title: doc.title, activeTabId: doc.activeTabId, tabs: doc.tabs });
       stripStalePendingFlags({ docs: [preAnsSnap] });

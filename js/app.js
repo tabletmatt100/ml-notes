@@ -205,7 +205,6 @@ function renderAll() {
   renderEditor();
   updateApiKeyButtonLabel();
   updateSyncButtonLabel();
-  updateInlineAnswerToggleUI();
 }
 
 /* ---------- Global Event Listeners & Keyboard Shortcuts ---------- */
@@ -239,7 +238,6 @@ function initEvents() {
   document.getElementById('ai-status').addEventListener('click', function () {
     reopenLastEditConvo();
   });
-  document.getElementById('inline-answer-toggle').addEventListener('click', toggleInlineAnswers);
   document.getElementById('font-dec-btn').addEventListener('click', function () { changeFontSize(-1); });
   document.getElementById('font-inc-btn').addEventListener('click', function () { changeFontSize(1); });
 
@@ -429,13 +427,6 @@ function initEvents() {
     }
     if (mod && !e.altKey && e.key.toLowerCase() === 'y') {
       if (performRedo()) { e.preventDefault(); }
-      return;
-    }
-
-    /* Alt+I: toggle inline AI answers vs popup */
-    if (e.altKey && !mod && e.key.toLowerCase() === 'i') {
-      e.preventDefault();
-      toggleInlineAnswers();
       return;
     }
 
