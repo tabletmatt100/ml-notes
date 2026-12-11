@@ -1256,7 +1256,8 @@
 
     .gemini-ask-nav button,
     .gemini-close-btn,
-    .gemini-size-btn {
+    .gemini-size-btn,
+    .gemini-dock-btn {
       width: 30px;
       height: 28px;
       min-width: 30px;
@@ -1276,7 +1277,8 @@
       flex-shrink: 0;
     }
 
-    .gemini-size-btn svg {
+    .gemini-size-btn svg,
+    .gemini-dock-btn svg {
       width: 15px;
       height: 15px;
       margin: 0;
@@ -1285,9 +1287,82 @@
 
     .gemini-ask-nav button:active,
     .gemini-close-btn:active,
-    .gemini-size-btn:active {
+    .gemini-size-btn:active,
+    .gemini-dock-btn:active {
       background: var(--active-bg);
       color: var(--active-text);
+    }
+
+    /* Inline Q&A Popup Widget (identical look to floating popup, docked in doc) */
+    .block-qa {
+      margin: 12px 0;
+    }
+
+    .inline-qa-box {
+      width: 100%;
+      background: var(--bg);
+      border: 2px solid var(--border);
+      border-radius: 4px;
+      padding: 0.5rem;
+      display: flex;
+      flex-direction: column;
+      font-family: var(--font-ui);
+    }
+
+    .inline-qa-box .gemini-ask-messages {
+      max-height: 46vh;
+      max-height: 46dvh;
+    }
+
+    .inline-qa-input {
+      flex: 1;
+      height: 38px;
+      min-height: 38px;
+      padding: 6px 10px;
+      border: 1.5px solid var(--border);
+      border-radius: 4px;
+      background: var(--bg);
+      color: var(--text);
+      caret-color: #000000;
+      font-family: var(--font-ui);
+      font-size: 15px;
+      line-height: 1.25;
+      outline: none;
+    }
+
+    .inline-qa-input:focus {
+      border-width: 2px;
+      background: #fafafa;
+    }
+
+    .inline-qa-send {
+      width: 38px;
+      height: 38px;
+      min-width: 38px;
+      min-height: 38px;
+      padding: 0;
+      background: var(--active-bg);
+      color: var(--active-text);
+      border: 1.5px solid var(--border);
+      border-radius: 4px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      flex-shrink: 0;
+    }
+
+    .inline-qa-send svg {
+      width: 18px;
+      height: 18px;
+      display: block;
+    }
+
+    .inline-qa-send:disabled {
+      background: var(--highlight-bg);
+      color: var(--text);
+      border-style: dashed;
+      cursor: default;
     }
 
     .gemini-ask-nav button:disabled {
@@ -1593,6 +1668,7 @@
         <button type="button" id="gemini-page-next" aria-label="Next question">&#x203A;</button>
       </div>
       <div class="gemini-window-actions">
+        <button type="button" class="gemini-dock-btn" aria-label="Switch to inline widget" title="Switch to inline widget"></button>
         <button type="button" class="gemini-size-btn" aria-label="Minimize (40%)" title="Minimize (40%)"></button>
         <button type="button" class="gemini-close-btn" aria-label="Close" title="Close (Esc)">&times;</button>
       </div>
@@ -2677,6 +2753,9 @@
         if (block.type === 'html') {
           return buildHtmlBlock(block, idx, tab);
         }
+        if (block.type === 'qa') {
+          return buildQaBlock(block, idx, tab);
+        }
         if (block.type === 'code') {
           return buildCodeBlock(block, idx, tab);
         }
@@ -3424,6 +3503,348 @@
         return wrap;
       }
 
+      /* ---------- Inline Interactive Q&A Popup Widget (Exact Popup Look, Docked) ---------- */
+      function getDockInlineSvg() {
+        return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="square" stroke-linejoin="miter" aria-hidden="true">' +
+          '<path d="M12 4v11"></path><polyline points="7 11 12 16 17 11"></polyline><line x1="5" y1="20" x2="19" y2="20"></line>' +
+        '</svg>';
+      }
+
+      function getPopOutSvg() {
+        return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="square" stroke-linejoin="miter" aria-hidden="true">' +
+          '<path d="M14 4h6v6"></path><line x1="10" y1="14" x2="20" y2="4"></line><path d="M19 14v5H5V5h5"></path>' +
+        '</svg>';
+      }
+
+      function popOutQaBlock(block) {
+        var doc = getActiveDoc();
+        var tab = getActiveTab(doc);
+        var loc = findBlockLoc(tab, block.id);
+        if (loc) {
+          pushUndo(doc, 'Pop out AI widget', false);
+          loc.list.splice(loc.index, 1);
+          if (loc.list.length === 0) {
+            loc.list.push({ id: uid('b'), type: 'text', text: '', createdAt: Date.now() });
+          }
+          saveState();
+          renderEditor();
+        }
+        geminiChatTurns = clone(block.turns || []);
+        geminiPageIdx = Math.max(0, Math.min(Math.max(0, geminiChatTurns.length - 1), Number(block.pageIdx) || 0));
+        popupBackend = block.backend === 'agy' ? 'agy' : 'gemini';
+        popupAgyConvId = block.agyConvId || '';
+        geminiIsMinimized = false;
+        var ov = document.getElementById('gemini-ask-overlay');
+        if (ov) { ov.classList.add('open'); }
+        var inp = document.getElementById('gemini-ask-input');
+        if (inp) {
+          inp.placeholder = popupBackend === 'agy' ? 'Ask agy a follow-up...' : 'Ask a follow-up...';
+        }
+        renderGeminiMessages();
+        if (inp) { setTimeout(function () { inp.focus(); }, 10); }
+      }
+
+      function dockPopupInline() {
+        if (!isGeminiPopupOpen() || geminiChatTurns.length === 0) { return; }
+        var doc = getActiveDoc();
+        var tab = getActiveTab(doc);
+        pushUndo(doc, 'Dock AI popup inline', false);
+
+        var qaBlk = {
+          id: uid('b'),
+          type: 'qa',
+          turns: clone(geminiChatTurns),
+          pageIdx: geminiPageIdx,
+          backend: popupBackend === 'agy' ? 'agy' : 'gemini',
+          agyConvId: popupAgyConvId || '',
+          createdAt: Date.now()
+        };
+
+        var insertAt = tab.blocks.length;
+        if (lastEditorFocus && lastEditorFocus.blockId) {
+          var loc = findBlockLoc(tab, lastEditorFocus.blockId);
+          if (loc) {
+            insertAt = loc.parentContainer ? (loc.parentIndex + 1) : (loc.index + 1);
+          }
+        }
+        tab.blocks.splice(insertAt, 0, qaBlk);
+        if (tab.blocks[tab.blocks.length - 1].type !== 'text') {
+          tab.blocks.push({ id: uid('b'), type: 'text', text: '', createdAt: Date.now() + 1 });
+        }
+
+        var ov = document.getElementById('gemini-ask-overlay');
+        var inp = document.getElementById('gemini-ask-input');
+        if (inp) { inp.value = ''; inp.blur(); }
+        geminiIsMinimized = false;
+        geminiChatTurns = [];
+        geminiPageIdx = 0;
+        popupBackend = 'gemini';
+        popupAgyConvId = '';
+        renderGeminiMessages();
+        updateGeminiSizeButtons();
+        if (ov) { ov.classList.remove('open'); }
+
+        saveState();
+        renderEditor();
+        var qaInp = document.querySelector('[data-block-id="' + qaBlk.id + '"] .inline-qa-input');
+        if (qaInp) { setTimeout(function () { qaInp.focus(); }, 10); }
+      }
+
+      function buildQaBlock(block, idx, tab) {
+        if (!Array.isArray(block.turns) || block.turns.length === 0) {
+          block.turns = [{ q: '', a: '', sources: [] }];
+        }
+        if (typeof block.pageIdx !== 'number' || block.pageIdx < 0 || block.pageIdx >= block.turns.length) {
+          block.pageIdx = block.turns.length - 1;
+        }
+        var isBusy = false;
+
+        var wrap = document.createElement('div');
+        wrap.className = 'block block-qa';
+        wrap.setAttribute('data-block-id', block.id);
+
+        var box = document.createElement('div');
+        box.className = 'inline-qa-box';
+
+        var nav = document.createElement('div');
+        nav.className = 'gemini-ask-nav';
+        nav.innerHTML =
+          '<div class="gemini-ask-paginator">' +
+            '<button type="button" class="qa-prev" aria-label="Previous question">&#x2039;</button>' +
+            '<span class="gemini-page-count qa-count">1 / 1</span>' +
+            '<button type="button" class="qa-next" aria-label="Next question">&#x203A;</button>' +
+          '</div>' +
+          '<div class="gemini-window-actions">' +
+            '<button type="button" class="gemini-dock-btn qa-popout" aria-label="Switch to floating popup" title="Switch to floating popup">' + getPopOutSvg() + '</button>' +
+            '<button type="button" class="gemini-close-btn qa-close" aria-label="Close and remove" title="Close and remove">&times;</button>' +
+          '</div>';
+
+        var msgBox = document.createElement('div');
+        msgBox.className = 'gemini-ask-messages has-turns';
+
+        var form = document.createElement('form');
+        form.className = 'gemini-ask-form';
+
+        var inp = document.createElement('input');
+        inp.type = 'text';
+        inp.className = 'inline-qa-input';
+        inp.autocomplete = 'off';
+        inp.placeholder = block.backend === 'agy' ? 'Ask agy a follow-up...' : 'Ask a follow-up...';
+
+        var sendBtn = document.createElement('button');
+        sendBtn.type = 'submit';
+        sendBtn.className = 'inline-qa-send';
+        sendBtn.setAttribute('aria-label', 'Send');
+        sendBtn.innerHTML =
+          '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="square" stroke-linejoin="miter" aria-hidden="true">' +
+            '<line x1="12" y1="19" x2="12" y2="5"></line><polyline points="5 12 12 5 19 12"></polyline>' +
+          '</svg>';
+
+        form.appendChild(inp);
+        form.appendChild(sendBtn);
+
+        box.appendChild(nav);
+        box.appendChild(msgBox);
+        box.appendChild(form);
+        wrap.appendChild(box);
+
+        function removeThisQaBlock() {
+          var doc = getActiveDoc();
+          var curTab = getActiveTab(doc);
+          var loc = findBlockLoc(curTab, block.id);
+          if (!loc) { return; }
+          pushUndo(doc, 'Remove AI widget', false);
+          loc.list.splice(loc.index, 1);
+          if (loc.list.length === 0) {
+            loc.list.push({ id: uid('b'), type: 'text', text: '', createdAt: Date.now() });
+          }
+          saveState();
+          renderEditor({ blockId: loc.list[Math.max(0, loc.index - 1)].id, caret: 'end' });
+        }
+
+        function renderQaTurn() {
+          var turns = block.turns;
+          if (block.pageIdx < 0) { block.pageIdx = 0; }
+          if (block.pageIdx >= turns.length) { block.pageIdx = turns.length - 1; }
+          var turn = turns[block.pageIdx];
+
+          if (turns.length > 1) {
+            nav.style.display = 'flex';
+            var pBtn = nav.querySelector('.qa-prev');
+            var nBtn = nav.querySelector('.qa-next');
+            var cnt = nav.querySelector('.qa-count');
+            if (pBtn) { pBtn.disabled = block.pageIdx === 0; }
+            if (nBtn) { nBtn.disabled = block.pageIdx === turns.length - 1; }
+            if (cnt) { cnt.textContent = (block.pageIdx + 1) + ' / ' + turns.length; }
+          } else {
+            nav.style.display = 'none';
+          }
+
+          var qHtml = '<p>' + escapeHtml(turn.q || '').replace(/\n/g, '<br>') + '</p>';
+          var aHtml = formatGeminiHtml(turn.a || '');
+          var sourcesHtml = '';
+          if (Array.isArray(turn.sources) && turn.sources.length > 0) {
+            sourcesHtml = '<div class="gemini-sources"><span>Sources:</span>' +
+              turn.sources.map(function (s) {
+                return '<a href="' + escapeHtml(s.uri) + '" target="_blank" rel="noopener noreferrer">' + escapeHtml(s.title) + '</a>';
+              }).join('') +
+            '</div>';
+          }
+          var inlineActionsHtml = turns.length === 1
+            ? '<div class="gemini-window-actions gemini-inline-close">' +
+                '<button type="button" class="gemini-dock-btn qa-popout" aria-label="Switch to floating popup" title="Switch to floating popup">' + getPopOutSvg() + '</button>' +
+                '<button type="button" class="gemini-close-btn qa-close" aria-label="Close and remove" title="Close and remove">&times;</button>' +
+              '</div>'
+            : '';
+
+          msgBox.innerHTML =
+            '<div class="gemini-msg gemini-msg-user' + (turns.length === 1 ? ' has-inline-close' : '') + '">' +
+              '<div class="gemini-msg-body">' + qHtml + '</div>' +
+              inlineActionsHtml +
+            '</div>' +
+            '<div class="gemini-msg gemini-msg-model">' +
+              '<div class="gemini-msg-body">' + aHtml + sourcesHtml + '</div>' +
+            '</div>';
+          renderMathIn(msgBox);
+          msgBox.scrollTop = 0;
+        }
+
+        renderQaTurn();
+
+        box.addEventListener('click', function (e) {
+          if (e.target.closest && e.target.closest('.qa-popout')) {
+            e.preventDefault();
+            popOutQaBlock(block);
+            return;
+          }
+          if (e.target.closest && e.target.closest('.qa-close')) {
+            e.preventDefault();
+            removeThisQaBlock();
+            return;
+          }
+          if (e.target.closest && e.target.closest('.qa-prev')) {
+            if (block.pageIdx > 0) { block.pageIdx--; saveState(); renderQaTurn(); }
+            return;
+          }
+          if (e.target.closest && e.target.closest('.qa-next')) {
+            if (block.pageIdx < block.turns.length - 1) { block.pageIdx++; saveState(); renderQaTurn(); }
+          }
+        });
+
+        inp.addEventListener('keydown', function (e) {
+          var doc = getActiveDoc();
+          var curTab = getActiveTab(doc);
+          var loc = findBlockLoc(curTab, block.id);
+          if (!loc) { return; }
+          if (e.key === 'Escape') {
+            e.preventDefault();
+            if (loc.index < loc.list.length - 1) {
+              focusBlock(loc.list[loc.index + 1].id, 'start');
+            } else {
+              var nb = { id: uid('b'), type: 'text', text: '', createdAt: Date.now() };
+              loc.list.push(nb);
+              saveState();
+              renderEditor({ blockId: nb.id, caret: 0 });
+            }
+          } else if (e.key === 'ArrowUp' && !inp.value && loc.index > 0) {
+            e.preventDefault();
+            focusBlock(loc.list[loc.index - 1].id, 'end');
+          } else if (e.key === 'ArrowDown' && !inp.value) {
+            e.preventDefault();
+            if (loc.index < loc.list.length - 1) {
+              focusBlock(loc.list[loc.index + 1].id, 'start');
+            } else {
+              var nb2 = { id: uid('b'), type: 'text', text: '', createdAt: Date.now() };
+              loc.list.push(nb2);
+              saveState();
+              renderEditor({ blockId: nb2.id, caret: 0 });
+            }
+          }
+        });
+
+        form.addEventListener('submit', function (e) {
+          e.preventDefault();
+          if (isBusy) { return; }
+          var q = inp.value.trim();
+          if (!q) { return; }
+          var useAgy = block.backend === 'agy';
+          var apiKey = '';
+          if (!useAgy) {
+            apiKey = getGeminiApiKey();
+            if (!apiKey) {
+              var entered = window.prompt('Paste your Gemini API key (saved ONLY to localStorage):', '');
+              if (!entered || !entered.trim()) { return; }
+              apiKey = entered.trim();
+              setGeminiApiKey(apiKey);
+            }
+          }
+          inp.value = '';
+          var pendingIdx = block.turns.push({ q: q, a: useAgy ? 'Thinking (agy)...' : 'Thinking...', sources: [] }) - 1;
+          block.pageIdx = pendingIdx;
+          isBusy = true;
+          sendBtn.disabled = true;
+          renderQaTurn();
+
+          var doc = getActiveDoc();
+          var curTab = getActiveTab(doc);
+          var reqP;
+          if (useAgy) {
+            var toolLog = [];
+            var agyPrompt =
+              'Follow-up question from the user in an inline Q&A widget in their ML notes (reply concisely in plain English with $...$ LaTeX; use tools SPARINGLY—only call search_web if genuinely unsure about a niche paper or exact formula; do NOT edit files on disk; reply in normal markdown, NOT JSON):\n\n' +
+              q;
+            if (!block.agyConvId) {
+              agyPrompt = serializeTabForAi(doc, curTab) + '\n\n' + agyPrompt;
+            }
+            reqP = callAgyBridge(agyPrompt, block.agyConvId || '', function (toolName, detail) {
+              toolLog.push('- `' + toolName + '`' + (detail ? (' ' + detail) : ''));
+              if (block.turns[pendingIdx]) {
+                block.turns[pendingIdx].a = 'Thinking (agy)...\n\n' + toolLog.join('\n');
+                renderQaTurn();
+              }
+            }).then(function (res) {
+              if (res.conversationId) { block.agyConvId = res.conversationId; }
+              return res;
+            });
+          } else {
+            var sysPrompt =
+              'You are a concise, direct ML & math tutor helping the user with their notes. ' +
+              'You have URL Context enabled—read any URL the user shares or in ATTACHED REFERENCE SOURCES. ' +
+              'Answer directly in plain English with concrete numbers when helpful. Use $...$ or $$...$$ for LaTeX math.\n\n' +
+              serializeTabForAi(doc, curTab);
+            var contents = [];
+            for (var i = 0; i < pendingIdx; i++) {
+              var t = block.turns[i];
+              if (!t.isError) {
+                contents.push({ role: 'user', parts: [{ text: t.q }] });
+                contents.push({ role: 'model', parts: [{ text: t.a }] });
+              }
+            }
+            contents.push({ role: 'user', parts: [{ text: q }] });
+            reqP = callGeminiGenerate(GEMINI_MODEL_PRIMARY, apiKey, sysPrompt, contents, 1, { useTools: true, jsonMode: false });
+          }
+
+          reqP.then(function (res) {
+            if (block.turns[pendingIdx]) {
+              block.turns[pendingIdx] = { q: q, a: res.text, sources: res.sources || [] };
+            }
+            saveState();
+          }).catch(function (err) {
+            var msg = (err && err.message) ? err.message : 'Request failed.';
+            if (block.turns[pendingIdx]) {
+              block.turns[pendingIdx] = { q: q, a: 'Error: ' + msg, isError: true, sources: [] };
+            }
+          }).then(function () {
+            isBusy = false;
+            sendBtn.disabled = false;
+            renderQaTurn();
+            inp.focus();
+          });
+        });
+
+        return wrap;
+      }
+
       function buildTextBlock(block, idx, tab) {
         var wrap = document.createElement('div');
         var info = classifyTextBlock(block.text);
@@ -3966,6 +4387,10 @@
           focusedBlockId = null;
           var focusEl = document.querySelector('[data-block-id="' + block.id + '"]');
           if (focusEl) { focusEl.focus(); }
+        } else if (block.type === 'qa') {
+          focusedBlockId = null;
+          var qaInp = document.querySelector('[data-block-id="' + block.id + '"] .inline-qa-input');
+          if (qaInp) { qaInp.focus(); }
         } else if (block.type === 'code') {
           focusedBlockId = null;
           var codeTa = document.querySelector('[data-block-id="' + block.id + '"] textarea');
@@ -4211,6 +4636,9 @@
           } else if (b.type === 'html') {
             var preview = String(b.html || '').replace(/\s+/g, ' ').slice(0, 180);
             out.push(pad + '[' + b.id + '] (html widget "' + (b.title || '') + '"): ' + preview);
+          } else if (b.type === 'qa') {
+            var qaSummary = (b.turns || []).map(function (t) { return 'Q: ' + t.q + ' | A: ' + String(t.a || '').slice(0, 240); }).join(' ; ');
+            out.push(pad + '[' + b.id + '] (inline AI Q&A widget): ' + qaSummary);
           }
         });
         return out;
@@ -4692,45 +5120,60 @@
         }
 
         if (parsed.action === 'answer') {
+          var displaySources = (sources || []).slice();
+          if (Array.isArray(parsed.save_sources)) {
+            parsed.save_sources.forEach(function (s) {
+              if (s && s.url && !displaySources.some(function (d) { return d.uri === s.url; })) {
+                displaySources.push({ uri: s.url, title: s.title || s.url });
+              }
+            });
+          }
+
           if (state.inlineAnswers && tab) {
-            /* Insert AI answer directly into the document in place of the trigger line (undoable) */
+            /* Insert the interactive Q&A popup widget inline in place of the trigger line (undoable) */
             var preAnsSnap = clone({ title: doc.title, activeTabId: doc.activeTabId, tabs: doc.tabs });
             stripStalePendingFlags({ docs: [preAnsSnap] });
             if (!undoStacks[doc.id]) { undoStacks[doc.id] = []; }
             undoStacks[doc.id].push({
               snapshot: preAnsSnap,
-              label: 'AI answer: ' + promptText.slice(0, 28),
+              label: 'AI widget: ' + promptText.slice(0, 28),
               isAi: true
             });
             if (undoStacks[doc.id].length > MAX_UNDO) { undoStacks[doc.id].shift(); }
             redoStacks[doc.id] = [];
 
-            var ansBlocks = markdownAnswerToBlocks(parsed.answer || '');
+            var qaBlock = {
+              id: uid('b'),
+              type: 'qa',
+              turns: [{ q: promptText, a: parsed.answer || '', sources: displaySources }],
+              pageIdx: 0,
+              backend: backend === 'agy' ? 'agy' : 'gemini',
+              agyConvId: agyConvId || '',
+              createdAt: Date.now()
+            };
+
             var insLoc = findBlockLoc(tab, triggerBlockId);
             if (insLoc && insLoc.block.pendingAi === reqId) {
-              if (ansBlocks.length > 0) {
-                insLoc.list.splice.apply(insLoc.list, [insLoc.index, 1].concat(ansBlocks));
-              } else {
-                insLoc.list.splice(insLoc.index, 1);
-              }
-            } else if (ansBlocks.length > 0) {
-              tab.blocks = tab.blocks.concat(ansBlocks);
+              insLoc.list.splice(insLoc.index, 1, qaBlock);
+            } else {
+              tab.blocks.push(qaBlock);
             }
-            if (tab.blocks.length === 0) {
-              tab.blocks.push({ id: uid('b'), type: 'text', text: '', createdAt: Date.now() });
-            } else if (tab.blocks[tab.blocks.length - 1].type !== 'text') {
-              tab.blocks.push({ id: uid('b'), type: 'text', text: '', createdAt: Date.now() });
+            if (tab.blocks[tab.blocks.length - 1].type !== 'text') {
+              tab.blocks.push({ id: uid('b'), type: 'text', text: '', createdAt: Date.now() + 1 });
             }
-            renumberOrderedLists(tab.blocks);
             saveState();
             if (doc.id === state.activeDocId && tab.id === doc.activeTabId) {
               rerenderPreservingFocus();
             }
-            showStatus('AI: Inserted answer · Ctrl+Z undo', false, 3600);
+            if (savedSourceCount > 0) {
+              showStatus('Saved ' + savedSourceCount + ' source(s) to doc', false, 3200);
+            } else {
+              showStatus('', false);
+            }
             return;
           }
 
-          /* Popup mode: remove the trigger prompt block cleanly and open popup */
+          /* Floating popup mode: remove the trigger prompt block cleanly and open popup */
           if (tab) {
             var ansLoc = findBlockLoc(tab, triggerBlockId);
             if (ansLoc && ansLoc.block.pendingAi === reqId) {
@@ -4748,14 +5191,6 @@
             showStatus('Saved ' + savedSourceCount + ' source(s) to doc', false, 3200);
           } else {
             showStatus('', false);
-          }
-          var displaySources = (sources || []).slice();
-          if (Array.isArray(parsed.save_sources)) {
-            parsed.save_sources.forEach(function (s) {
-              if (s && s.url && !displaySources.some(function (d) { return d.uri === s.url; })) {
-                displaySources.push({ uri: s.url, title: s.title || s.url });
-              }
-            });
           }
           openGeminiPopupWithAnswer(promptText, parsed.answer || '', displaySources, backend || 'gemini', agyConvId || '');
           return;
@@ -5174,6 +5609,9 @@
         var cls = extraClass ? (' ' + extraClass) : '';
         var label = geminiIsMinimized ? 'Maximize (85%)' : 'Minimize (40%)';
         return '<div class="gemini-window-actions' + cls + '">' +
+          '<button type="button" class="gemini-dock-btn" aria-label="Switch to inline widget" title="Switch to inline widget">' +
+            getDockInlineSvg() +
+          '</button>' +
           '<button type="button" class="gemini-size-btn" aria-label="' + label + '" title="' + label + '">' +
             getGeminiSizeBtnSvg(geminiIsMinimized) +
           '</button>' +
@@ -5190,6 +5628,10 @@
           btn.setAttribute('aria-label', label);
           btn.setAttribute('title', label);
           btn.innerHTML = svg;
+        });
+        var dockSvg = getDockInlineSvg();
+        document.querySelectorAll('#gemini-ask-overlay .gemini-dock-btn').forEach(function (btn) {
+          btn.innerHTML = dockSvg;
         });
       }
 
@@ -5778,6 +6220,11 @@
         /* Popup events */
         var ov = document.getElementById('gemini-ask-overlay');
         ov.addEventListener('click', function (e) {
+          if (e.target.closest && e.target.closest('.gemini-dock-btn')) {
+            e.preventDefault();
+            dockPopupInline();
+            return;
+          }
           if (e.target.closest && e.target.closest('.gemini-size-btn')) {
             e.preventDefault();
             geminiIsMinimized = !geminiIsMinimized;
