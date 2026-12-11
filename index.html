@@ -467,6 +467,17 @@
       background: var(--surface-2);
     }
 
+    .sidebar-sync-row {
+      display: flex;
+      gap: 6px;
+      width: 100%;
+    }
+
+    .sidebar-sync-row .sidebar-key-btn {
+      flex: 1;
+      padding: 6px 6px;
+    }
+
     /* ---------- Main Editor Canvas ---------- */
     .editor-scroll {
       flex: 1;
@@ -1398,7 +1409,11 @@
         <span class="kbd">Ctrl+Z</span><span>Undo (incl. AI)</span>
         <span class="kbd">Ctrl+/-</span><span>Font size</span>
       </div>
-      <button type="button" class="sidebar-key-btn" id="sync-now-btn">GitHub Sync</button>
+      <div class="sidebar-sync-row">
+        <button type="button" class="sidebar-key-btn" id="sync-pull-btn" title="Overwrite local notes with GitHub Gist">Pull</button>
+        <button type="button" class="sidebar-key-btn" id="sync-now-btn" title="Auto-sync with GitHub Gist">Sync</button>
+        <button type="button" class="sidebar-key-btn" id="sync-push-btn" title="Upload local notes to GitHub Gist">Push</button>
+      </div>
       <button type="button" class="sidebar-key-btn" id="api-key-btn">Set Gemini API Key</button>
     </div>
   </aside>
@@ -1664,11 +1679,11 @@
           return;
         }
         if (!getGistToken()) {
-          btn.textContent = 'Connect GitHub Sync';
+          btn.textContent = 'Connect';
         } else if (gistLastSyncLabel) {
-          btn.textContent = 'GitHub Sync (' + gistLastSyncLabel + ')';
+          btn.textContent = 'Sync · ' + gistLastSyncLabel;
         } else {
-          btn.textContent = 'Sync to GitHub Now';
+          btn.textContent = 'Sync';
         }
       }
 
@@ -1711,6 +1726,51 @@
           return true;
         }).catch(function (err) {
           if (showToast) { showStatus('Sync error: ' + (err.message || 'failed'), false, 4000); }
+          return false;
+        }).then(function (ok) {
+          gistSyncInFlight = false;
+          updateSyncButtonLabel();
+          return ok;
+        });
+      }
+
+      function pullNotesFromGist(showToast) {
+        var tok = getGistToken();
+        if (!tok) {
+          if (showToast) { showStatus('Connect GitHub Sync first', false, 3000); }
+          return Promise.resolve(false);
+        }
+        if (gistSyncInFlight) { return Promise.resolve(false); }
+        gistSyncInFlight = true;
+        updateSyncButtonLabel('Pulling...');
+        return fetch('https://api.github.com/gists/' + GIST_ID, {
+          headers: {
+            'Authorization': 'token ' + tok,
+            'Accept': 'application/vnd.github+json'
+          },
+          cache: 'no-store'
+        }).then(function (res) {
+          if (!res.ok) { throw new Error('GitHub HTTP ' + res.status); }
+          return res.json();
+        }).then(function (gist) {
+          var fileEntry = gist && gist.files && gist.files[GIST_NOTES_FILE];
+          var remoteRaw = fileEntry && fileEntry.content;
+          var remoteState = remoteRaw ? JSON.parse(remoteRaw) : null;
+          if (!remoteState || !Array.isArray(remoteState.docs) || remoteState.docs.length === 0) {
+            throw new Error('No notes found on GitHub yet');
+          }
+          state = remoteState;
+          if (!state.fontSize) { state.fontSize = 18; }
+          if (!getDocById(state.activeDocId)) { state.activeDocId = state.docs[0].id; }
+          saveState(true);
+          focusedBlockId = null;
+          renderAll();
+          var t = new Date();
+          gistLastSyncLabel = t.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+          if (showToast) { showStatus('Pulled notes from GitHub', false, 2600); }
+          return true;
+        }).catch(function (err) {
+          if (showToast) { showStatus('Pull error: ' + (err.message || 'failed'), false, 4000); }
           return false;
         }).then(function (ok) {
           gistSyncInFlight = false;
@@ -4974,14 +5034,29 @@
         document.getElementById('font-dec-btn').addEventListener('click', function () { changeFontSize(-1); });
         document.getElementById('font-inc-btn').addEventListener('click', function () { changeFontSize(1); });
 
-        document.getElementById('sync-now-btn').addEventListener('click', function () {
+        function ensureGistTokenPrompt() {
           var tok = getGistToken();
           if (!tok) {
             var entered = window.prompt('Paste your GitHub token (with gist scope, saved ONLY to localStorage):', '');
-            if (!entered || !entered.trim()) { return; }
+            if (!entered || !entered.trim()) { return false; }
             setGistToken(entered.trim());
           }
+          return true;
+        }
+
+        document.getElementById('sync-now-btn').addEventListener('click', function () {
+          if (!ensureGistTokenPrompt()) { return; }
           syncNotesWithGist(true);
+        });
+
+        document.getElementById('sync-pull-btn').addEventListener('click', function () {
+          if (!ensureGistTokenPrompt()) { return; }
+          pullNotesFromGist(true);
+        });
+
+        document.getElementById('sync-push-btn').addEventListener('click', function () {
+          if (!ensureGistTokenPrompt()) { return; }
+          pushNotesToGist(true);
         });
 
         document.addEventListener('visibilitychange', function () {
