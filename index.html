@@ -478,6 +478,74 @@
       padding: 6px 6px;
     }
 
+    .sidebar-sources {
+      border-top: 1px solid var(--border-light);
+      padding: 8px 10px;
+      max-height: 155px;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .sidebar-sources-hdr {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.05em;
+      text-transform: uppercase;
+      color: var(--muted);
+      margin-bottom: 2px;
+    }
+
+    .source-item {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 6px;
+      background: var(--bg);
+      border: 1px solid var(--border-light);
+      border-radius: 5px;
+      padding: 5px 7px;
+      font-size: 12px;
+    }
+
+    .source-item-main {
+      min-width: 0;
+      flex: 1;
+    }
+
+    .source-item-title {
+      display: block;
+      font-weight: 600;
+      color: var(--text);
+      text-decoration: none;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    a.source-item-title:hover {
+      text-decoration: underline;
+    }
+
+    .source-item-summary {
+      font-size: 11px;
+      color: var(--muted);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      margin-top: 1px;
+    }
+
+    .source-empty {
+      font-size: 11.5px;
+      color: var(--subtle);
+      padding: 2px 2px;
+    }
+
     /* ---------- Main Editor Canvas ---------- */
     .editor-scroll {
       flex: 1;
@@ -1396,6 +1464,15 @@
       </div>
     </div>
     <div class="doc-list" id="doc-list"></div>
+    <div class="sidebar-sources" id="sidebar-sources">
+      <div class="sidebar-sources-hdr">
+        <span id="sources-count-label">Doc Sources</span>
+        <button type="button" class="doc-item-btn" id="add-source-btn" title="Add reference URL" aria-label="Add reference URL">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>
+        </button>
+      </div>
+      <div id="sources-list"></div>
+    </div>
     <div class="sidebar-footer">
       <div class="sidebar-shortcuts">
         <span class="kbd">line;</span><span>Trigger Gemini (fast)</span>
@@ -2114,6 +2191,93 @@
       }
 
       /* ---------- Rendering: Sidebar, Subtabs, Editor ---------- */
+      function addSourcesToDoc(doc, incoming) {
+        if (!doc || !Array.isArray(incoming) || incoming.length === 0) { return 0; }
+        if (!Array.isArray(doc.sources)) { doc.sources = []; }
+        var added = 0;
+        incoming.forEach(function (src) {
+          if (!src || typeof src !== 'object') { return; }
+          var url = String(src.url || '').trim();
+          var title = String(src.title || url || '').trim();
+          var summary = String(src.summary || src.notes || '').trim();
+          if (!title && !url && !summary) { return; }
+          var existing = doc.sources.find(function (s) {
+            return (url && s.url === url) || (!url && title && s.title === title);
+          });
+          if (existing) {
+            if (title) { existing.title = title; }
+            if (summary) { existing.summary = summary; }
+          } else {
+            doc.sources.push({ id: uid('src'), title: title || 'Reference', url: url, summary: summary });
+            added++;
+          }
+        });
+        return added;
+      }
+
+      function renderDocSources() {
+        var list = document.getElementById('sources-list');
+        var lbl = document.getElementById('sources-count-label');
+        if (!list) { return; }
+        var doc = getActiveDoc();
+        var sources = Array.isArray(doc.sources) ? doc.sources : [];
+        if (lbl) {
+          lbl.textContent = sources.length ? ('Doc Sources (' + sources.length + ')') : 'Doc Sources';
+        }
+        list.innerHTML = '';
+        if (sources.length === 0) {
+          var empty = document.createElement('div');
+          empty.className = 'source-empty';
+          empty.textContent = 'Use : to find papers or + to add a URL';
+          list.appendChild(empty);
+          return;
+        }
+        sources.forEach(function (src, sIdx) {
+          var item = document.createElement('div');
+          item.className = 'source-item';
+
+          var main = document.createElement('div');
+          main.className = 'source-item-main';
+          if (src.url) {
+            var a = document.createElement('a');
+            a.className = 'source-item-title';
+            a.href = src.url;
+            a.target = '_blank';
+            a.rel = 'noopener noreferrer';
+            a.textContent = src.title || src.url;
+            a.title = src.url;
+            main.appendChild(a);
+          } else {
+            var sp = document.createElement('span');
+            sp.className = 'source-item-title';
+            sp.textContent = src.title || 'Reference';
+            main.appendChild(sp);
+          }
+          if (src.summary) {
+            var sum = document.createElement('div');
+            sum.className = 'source-item-summary';
+            sum.textContent = src.summary;
+            sum.title = src.summary;
+            main.appendChild(sum);
+          }
+          item.appendChild(main);
+
+          var delBtn = document.createElement('button');
+          delBtn.type = 'button';
+          delBtn.className = 'doc-item-btn';
+          delBtn.title = 'Remove source';
+          delBtn.setAttribute('aria-label', 'Remove source');
+          delBtn.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>';
+          delBtn.addEventListener('click', function () {
+            doc.sources.splice(sIdx, 1);
+            saveState();
+            renderDocSources();
+          });
+          item.appendChild(delBtn);
+          list.appendChild(item);
+        });
+      }
+
       function renderSidebar() {
         var list = document.getElementById('doc-list');
         if (!list) { return; }
@@ -2172,6 +2336,7 @@
           });
           list.appendChild(row);
         });
+        renderDocSources();
       }
 
       function renderSubtabs() {
@@ -3814,6 +3979,16 @@
       function serializeTabForAi(doc, tab) {
         var lines = [];
         lines.push('Document Title: ' + (doc.title || 'Untitled'));
+        if (Array.isArray(doc.sources) && doc.sources.length > 0) {
+          lines.push('');
+          lines.push('=== ATTACHED REFERENCE SOURCES (use urlContext to read these URLs when helpful) ===');
+          doc.sources.forEach(function (s, i) {
+            var entry = (i + 1) + '. ' + (s.title || 'Source');
+            if (s.url) { entry += ' — ' + s.url; }
+            if (s.summary) { entry += '\n   Key facts: ' + s.summary; }
+            lines.push(entry);
+          });
+        }
         lines.push('');
         lines.push('=== DOCUMENT BLOCKS ===');
         lines = lines.concat(serializeBlockList(tab.blocks, ''));
@@ -3967,8 +4142,8 @@
           '',
           'TOOLS:',
           isAgy
-            ? '- You are running via local agy and have `search_web` and file reading tools. Use tools SPARINGLY—answer directly from knowledge for standard ML/math concepts and formatting edits, and only call `search_web` (at most 1-2 targeted queries) when genuinely unsure about a niche paper, architecture, or exact equation. Do NOT create or edit files on disk—return your result strictly as JSON below.'
-            : '- You have URL Context enabled: if the user includes a URL (like an arXiv link or article), read it directly. If you are not sure about a niche paper or formula and no URL was provided, say so honestly instead of guessing.',
+            ? '- You are running via local agy and have `search_web` and file reading tools. Use tools SPARINGLY—answer directly from knowledge for standard ML/math concepts and formatting edits, and only call `search_web` (at most 1-2 targeted queries) when genuinely unsure about a niche paper, architecture, or exact equation. Do NOT create or edit files on disk—return your result strictly as JSON below.\n- Whenever you find a useful paper, article URL, or key technical facts via search/reading, ALSO include an optional `"save_sources": [{"title": "Short title", "url": "https://...", "summary": "Compact key facts/formulas"}]` array in your JSON response so the document saves it for fast Gemini (`;`) to reference later! If the user ONLY asks you to find/attach a source (e.g. "find the LongT5 paper"), you may return `{"action": "save_sources", "summary": "Saved LongT5 paper", "save_sources": [...]}` (or include it alongside "answer").'
+            : '- You have URL Context enabled: read any URL in the prompt OR in ATTACHED REFERENCE SOURCES above whenever relevant. If you are not sure about a niche paper or formula and no URL/source is attached, say so honestly instead of guessing.',
           '- Your final output MUST STILL be ONLY valid JSON matching the schemas below (no markdown fences, no text outside JSON).',
           '',
           'OUTPUT STRICT JSON ONLY (no markdown fences, no commentary outside JSON):',
@@ -4196,6 +4371,32 @@
         if (!doc) { return; }
         var tab = doc.tabs.find(function (t) { return t.id === tabId; });
 
+        /* Persist any reference sources agy discovered for this document */
+        var savedSourceCount = 0;
+        if (Array.isArray(parsed.save_sources) && parsed.save_sources.length > 0) {
+          savedSourceCount = addSourcesToDoc(doc, parsed.save_sources);
+          renderDocSources();
+        }
+
+        if (parsed.action === 'save_sources') {
+          if (tab) {
+            var ssLoc = findBlockLoc(tab, triggerBlockId);
+            if (ssLoc && ssLoc.block.pendingAi === reqId) {
+              ssLoc.list.splice(ssLoc.index, 1);
+              if (ssLoc.list.length === 0) {
+                ssLoc.list.push({ id: uid('b'), type: 'text', text: '', createdAt: Date.now() });
+              }
+            }
+            saveState();
+            if (doc.id === state.activeDocId && tab.id === doc.activeTabId) {
+              rerenderPreservingFocus();
+            }
+          }
+          var sLabel = parsed.summary || ('Saved ' + (savedSourceCount || (parsed.save_sources ? parsed.save_sources.length : 1)) + ' source(s)');
+          showStatus('agy: ' + sLabel, false, 3600);
+          return;
+        }
+
         if (parsed.action === 'answer') {
           /* Remove the trigger prompt block cleanly */
           if (tab) {
@@ -4211,8 +4412,20 @@
               rerenderPreservingFocus();
             }
           }
-          showStatus('', false);
-          openGeminiPopupWithAnswer(promptText, parsed.answer || '', sources || [], backend || 'gemini', agyConvId || '');
+          if (savedSourceCount > 0) {
+            showStatus('Saved ' + savedSourceCount + ' source(s) to doc', false, 3200);
+          } else {
+            showStatus('', false);
+          }
+          var displaySources = (sources || []).slice();
+          if (Array.isArray(parsed.save_sources)) {
+            parsed.save_sources.forEach(function (s) {
+              if (s && s.url && !displaySources.some(function (d) { return d.uri === s.url; })) {
+                displaySources.push({ uri: s.url, title: s.title || s.url });
+              }
+            });
+          }
+          openGeminiPopupWithAnswer(promptText, parsed.answer || '', displaySources, backend || 'gemini', agyConvId || '');
           return;
         }
 
@@ -4425,6 +4638,7 @@
           if (Array.isArray(obj.ops)) { obj.action = 'edit'; }
           else if (typeof obj.answer === 'string') { obj.action = 'answer'; }
           else if (typeof obj.response === 'string') { obj = { action: 'answer', answer: obj.response }; }
+          else if (Array.isArray(obj.save_sources)) { obj.action = 'save_sources'; }
         }
         if (obj.action === 'answer' && typeof obj.answer === 'string') {
           /* Guard against double-wrapped JSON inside answer */
@@ -5128,6 +5342,17 @@
         document.getElementById('close-sidebar-btn').addEventListener('click', closeSidebar);
         document.getElementById('sidebar-backdrop').addEventListener('click', closeSidebar);
         document.getElementById('new-doc-btn').addEventListener('click', addDoc);
+        document.getElementById('add-source-btn').addEventListener('click', function () {
+          var url = window.prompt('Paste a reference URL (arXiv, article, etc.) for this document:', 'https://');
+          if (!url || !url.trim() || url.trim() === 'https://') { return; }
+          var cleanUrl = url.trim();
+          var title = window.prompt('Short title for this source (optional):', cleanUrl.replace(/^https?:\/\//, '').slice(0, 48));
+          var doc = getActiveDoc();
+          addSourcesToDoc(doc, [{ title: (title || '').trim() || cleanUrl, url: cleanUrl, summary: '' }]);
+          saveState();
+          renderDocSources();
+          showStatus('Added source to doc', false, 2400);
+        });
         document.getElementById('undo-btn').addEventListener('click', performUndo);
         document.getElementById('font-dec-btn').addEventListener('click', function () { changeFontSize(-1); });
         document.getElementById('font-inc-btn').addEventListener('click', function () { changeFontSize(1); });
