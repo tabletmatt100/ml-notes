@@ -5,10 +5,10 @@
 var inkModeActive = false;
 var inkVisible = true;
 var inkTool = 'pen'; /* 'pen' | 'eraser' */
-var inkWidth = 2.2;
+var inkWidth = 1.5; /* Fixed small pen */
 var inkColor = '#111111';
-var inkAllowTouch = false; /* Default OFF: stylus draws, finger tap exits ink mode, finger drag scrolls */
 var inkTouchGesture = null; /* { pointerId, startX, startY, lastY, moved, startTime } */
+var inkBarrelHoverTs = 0;
 
 var inkCanvasEl = null;
 var inkCtx = null;
@@ -68,10 +68,10 @@ function initPageInk() {
   var scrollEl = document.getElementById('editor-scroll');
   var containerEl = document.getElementById('editor-container');
 
-  /* Auto-engage ink mode the moment a Boox stylus touches the page (even if pen button wasn't tapped) */
+  /* Auto-engage ink mode the moment a stylus touches the page (even if pen button wasn't tapped) */
   if (scrollEl) {
     scrollEl.addEventListener('pointerdown', function (e) {
-      if (inkModeActive || e.pointerType !== 'pen') { return; }
+      if (inkModeActive || !isStylusPointer(e)) { return; }
       if (e.target && e.target.closest && e.target.closest('button, a, summary, select, .qa-input, .block-action-btn')) {
         return;
       }
@@ -117,27 +117,6 @@ function initPageInk() {
     eraserBtn.addEventListener('click', function () {
       inkTool = 'eraser';
       updateInkUi();
-    });
-  }
-
-  var sizeBtns = document.querySelectorAll('.ink-size-btn');
-  sizeBtns.forEach(function (btn) {
-    btn.addEventListener('click', function () {
-      var w = parseFloat(btn.getAttribute('data-width'));
-      if (!isNaN(w) && w > 0) {
-        inkWidth = w;
-        inkTool = 'pen';
-        updateInkUi();
-      }
-    });
-  });
-
-  var touchBtn = document.getElementById('ink-touch-btn');
-  if (touchBtn) {
-    touchBtn.addEventListener('click', function () {
-      inkAllowTouch = !inkAllowTouch;
-      updateInkUi();
-      showStatus(inkAllowTouch ? 'Finger draw ON' : 'Stylus only (finger tap exits)', false, 1800);
     });
   }
 
@@ -210,7 +189,6 @@ function updateInkUi() {
   if (inkCanvasEl) {
     inkCanvasEl.classList.toggle('is-active', inkModeActive);
     inkCanvasEl.classList.toggle('is-hidden', !inkVisible);
-    inkCanvasEl.classList.toggle('allow-touch', inkAllowTouch);
     inkCanvasEl.classList.toggle('is-eraser', inkModeActive && inkTool === 'eraser');
   }
 
@@ -219,18 +197,6 @@ function updateInkUi() {
 
   var eraserBtn = document.getElementById('ink-tool-eraser');
   if (eraserBtn) { eraserBtn.classList.toggle('is-active', inkTool === 'eraser'); }
-
-  var sizeBtns = document.querySelectorAll('.ink-size-btn');
-  sizeBtns.forEach(function (btn) {
-    var w = parseFloat(btn.getAttribute('data-width'));
-    btn.classList.toggle('is-active', inkTool === 'pen' && Math.abs(w - inkWidth) < 0.2);
-  });
-
-  var touchBtn = document.getElementById('ink-touch-btn');
-  if (touchBtn) {
-    touchBtn.classList.toggle('is-active', inkAllowTouch);
-    touchBtn.title = inkAllowTouch ? 'Finger draw ON (tap for stylus only)' : 'Stylus only: finger tap exits, drag scrolls (tap for finger draw)';
-  }
 
   var visBtn = document.getElementById('ink-visibility-btn');
   if (visBtn) {
@@ -351,24 +317,25 @@ function redrawPageInk() {
 }
 
 /* ---------- Pointer Capture & Incremental Stroke Rendering ---------- */
+function isStylusPointer(e) {
+  return !!e && (e.pointerType === 'pen' || e.pointerType === 'eraser');
+}
+
 function shouldAcceptInkPointer(e) {
   if (!inkModeActive) { return false; }
-  if (e.pointerType === 'pen') { return true; }
+  if (isStylusPointer(e)) { return true; }
   if (e.pointerType === 'mouse') { return e.button === 0 || e.buttons === 1; }
-  if (e.pointerType === 'touch') {
-    if (!inkAllowTouch) { return false; }
-    /* Basic palm rejection: ignore wide palm blobs even when touch draw is on */
-    if ((e.width && e.width > 28) || (e.height && e.height > 28)) { return false; }
-    return true;
-  }
+  if (e.pointerType === 'touch') { return false; }
   return true;
 }
 
 function isHardwareEraser(e) {
-  if (!e || e.pointerType !== 'pen') { return false; }
-  /* Tail eraser (button 5 / buttons & 32) + S Pen / Wacom EMR side barrel buttons (button 2/1 / buttons & 2/4) */
-  return e.button === 5 || e.button === 2 || e.button === 1 ||
-    ((e.buttons & 32) !== 0) || ((e.buttons & 2) !== 0) || ((e.buttons & 4) !== 0);
+  if (!e) { return false; }
+  if (e.pointerType === 'eraser') { return true; }
+  if (e.pointerType !== 'pen') { return false; }
+  /* Tail eraser (button 5 / buttons & 32) or any S Pen / Wacom barrel button (non-primary button/bit) */
+  return (typeof e.button === 'number' && e.button !== 0 && e.button !== -1) ||
+    ((e.buttons & ~1) !== 0);
 }
 
 function isPalmTouch(e) {
@@ -389,8 +356,8 @@ function getInkDocPoint(e) {
 
 function onInkPointerDown(e) {
   if (!inkModeActive) { return; }
-  /* In stylus-only mode, ignore palms/simultaneous touch; finger tap exits ink mode, finger drag scrolls */
-  if (e.pointerType === 'touch' && !inkAllowTouch) {
+  /* Ignore palms/simultaneous touch; finger tap exits ink mode, finger drag scrolls */
+  if (e.pointerType === 'touch') {
     e.preventDefault();
     if (inkDrawing || isPalmTouch(e)) { return; }
     inkTouchGesture = {
@@ -406,7 +373,7 @@ function onInkPointerDown(e) {
   }
   if (!shouldAcceptInkPointer(e)) { return; }
   /* If a stylus touches down while a finger/palm touch was tracked, cancel the touch gesture */
-  if (e.pointerType === 'pen') {
+  if (isStylusPointer(e)) {
     inkTouchGesture = null;
   }
   /* If a previous stroke somehow missed pointerup, commit it cleanly instead of locking up */
@@ -426,7 +393,8 @@ function onInkPointerDown(e) {
   }
 
   var pt = getInkDocPoint(e);
-  inkErasingGesture = (inkTool === 'eraser' || isHardwareEraser(e));
+  var recentBarrelHover = isStylusPointer(e) && (Date.now() - inkBarrelHoverTs < 250);
+  inkErasingGesture = (inkTool === 'eraser' || isHardwareEraser(e) || recentBarrelHover);
   inkErasePushedUndo = false;
 
   if (inkErasingGesture) {
@@ -471,24 +439,42 @@ function onInkPointerMove(e) {
     inkTouchGesture.lastY = e.clientY;
     return;
   }
-  if (!inkDrawing || e.pointerId !== inkActivePointerId) { return; }
+  if (!inkDrawing) {
+    if (isStylusPointer(e)) {
+      if (isHardwareEraser(e)) {
+        inkBarrelHoverTs = Date.now();
+      } else if (e.buttons === 0) {
+        inkBarrelHoverTs = 0;
+      }
+    }
+    return;
+  }
+  if (e.pointerId !== inkActivePointerId) { return; }
   e.preventDefault();
 
   var events = (typeof e.getCoalescedEvents === 'function') ? e.getCoalescedEvents() : null;
   if (!events || events.length === 0) { events = [e]; }
 
   /* Handle S Pen side button pressed right as/after tip touches down (or delayed in Android ACTION_DOWN) */
-  if (!inkErasingGesture && isHardwareEraser(e)) {
-    inkErasingGesture = true;
-    if (inkCurrentStroke && inkCurrentStroke.p.length <= 8) {
-      inkCurrentStroke = null;
-      redrawPageInk();
-    } else if (inkCurrentStroke) {
-      var curDoc = getActiveDoc();
-      var curTab = getActiveTab(curDoc);
-      pushUndo(curDoc, 'Ink stroke', false);
-      getTabInk(curTab).push(inkCurrentStroke);
-      inkCurrentStroke = null;
+  if (!inkErasingGesture) {
+    var hitBarrel = isHardwareEraser(e);
+    if (!hitBarrel) {
+      for (var b = 0; b < events.length; b++) {
+        if (isHardwareEraser(events[b])) { hitBarrel = true; break; }
+      }
+    }
+    if (hitBarrel) {
+      inkErasingGesture = true;
+      if (inkCurrentStroke && inkCurrentStroke.p.length <= 8) {
+        inkCurrentStroke = null;
+        redrawPageInk();
+      } else if (inkCurrentStroke) {
+        var curDoc = getActiveDoc();
+        var curTab = getActiveTab(curDoc);
+        pushUndo(curDoc, 'Ink stroke', false);
+        getTabInk(curTab).push(inkCurrentStroke);
+        inkCurrentStroke = null;
+      }
     }
   }
 
