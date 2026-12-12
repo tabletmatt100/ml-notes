@@ -406,6 +406,7 @@ function onInkPointerDown(e) {
     id: uid('sk'),
     w: inkWidth,
     c: inkColor,
+    ts: Date.now(),
     p: [pt.x, pt.y]
   };
   inkLastMidX = pt.cx;
@@ -542,12 +543,16 @@ function finishActiveInkGesture() {
     }
     var doc = getActiveDoc();
     var tab = getActiveTab(doc);
+    var committedStroke = inkCurrentStroke;
     pushUndo(doc, 'Ink stroke', false);
-    getTabInk(tab).push(inkCurrentStroke);
+    getTabInk(tab).push(committedStroke);
     inkCurrentStroke = null;
     saveState();
     updateUndoButton();
     updateInkUi();
+    if (typeof window.onInkStrokeCommitted === 'function') {
+      window.onInkStrokeCommitted(committedStroke);
+    }
   }
 }
 
