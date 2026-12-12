@@ -646,9 +646,63 @@ function clearPageInk() {
   showStatus('Cleared page ink (Ctrl+Z to undo)', false, 2400);
 }
 
+/* ---------- Optional Stylus Debug HUD (?inkdebug=1) ---------- */
+function initInkDebugHud() {
+  try {
+    if (new URLSearchParams(window.location.search).get('inkdebug') !== '1') { return; }
+  } catch (err) {
+    return;
+  }
+  var hud = document.createElement('div');
+  hud.id = 'ink-debug-hud';
+  hud.style.cssText = 'position:fixed;left:8px;right:8px;bottom:8px;z-index:99999;pointer-events:none;background:#f4f4f4;color:#222;border:1px solid #d4d4d4;border-radius:6px;padding:6px 8px;font:11px/1.35 monospace;white-space:pre-wrap;';
+  hud.textContent = 'inkdebug: hover/draw with S Pen side button...';
+  document.body.appendChild(hud);
+
+  var lines = [];
+  var lastSig = '';
+  function pushLine(sig) {
+    if (sig === lastSig) { return; }
+    lastSig = sig;
+    lines.unshift(sig);
+    if (lines.length > 4) { lines.pop(); }
+    hud.textContent = lines.join('\n');
+  }
+
+  function onDbgPointer(e) {
+    if (e.pointerType === 'touch') { return; }
+    var extra = '';
+    if (typeof e.getCoalescedEvents === 'function') {
+      var ce = e.getCoalescedEvents();
+      for (var i = 0; i < ce.length; i++) {
+        if (ce[i].buttons !== e.buttons || ce[i].button !== e.button) {
+          extra = ' coal(b=' + ce[i].button + ',bs=' + ce[i].buttons + ')';
+          break;
+        }
+      }
+    }
+    pushLine(
+      e.type + ' t=' + e.pointerType +
+      ' btn=' + e.button + ' btns=' + e.buttons +
+      ' er=' + (isHardwareEraser(e) ? 1 : 0) + extra
+    );
+  }
+
+  ['pointerdown', 'pointermove', 'pointerup', 'pointercancel', 'contextmenu'].forEach(function (ev) {
+    window.addEventListener(ev, onDbgPointer, { capture: true, passive: true });
+  });
+  window.addEventListener('keydown', function (e) {
+    pushLine('keydown key=' + e.key + ' code=' + e.code + ' kc=' + e.keyCode);
+  }, { capture: true });
+}
+
 /* Self-initialize so ink always binds even if app.js order/cache varies */
-if (document.readyState === 'loading') {
-  document.addEventListener('DOMContentLoaded', initPageInk);
-} else {
+function bootPageInk() {
   initPageInk();
+  initInkDebugHud();
+}
+if (document.readyState === 'loading') {
+  document.addEventListener('DOMContentLoaded', bootPageInk);
+} else {
+  bootPageInk();
 }
