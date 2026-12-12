@@ -28,6 +28,7 @@ var inkLastMidX = 0;
 var inkLastMidY = 0;
 var inkRedrawRaf = null;
 var inkResizeObserver = null;
+var inkInitialized = false;
 
 function getTabInk(tab) {
   tab = tab || getActiveTab();
@@ -42,8 +43,10 @@ function round1(n) {
 }
 
 function initPageInk() {
+  if (inkInitialized) { return; }
   inkCanvasEl = document.getElementById('page-ink-canvas');
   if (!inkCanvasEl) { return; }
+  inkInitialized = true;
   try {
     inkCtx = inkCanvasEl.getContext('2d', { desynchronized: true, alpha: true });
   } catch (e) {
@@ -588,4 +591,11 @@ function clearPageInk() {
   redrawPageInk();
   updateUndoButton();
   showStatus('Cleared page ink (Ctrl+Z to undo)', false, 2400);
+}
+
+/* Self-initialize so ink always binds even if app.js order/cache varies */
+if (document.readyState === 'loading') {
+  document.addEventListener('DOMContentLoaded', initPageInk);
+} else {
+  initPageInk();
 }
