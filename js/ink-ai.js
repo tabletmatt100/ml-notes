@@ -568,7 +568,7 @@ function buildInkAiSystemPrompt() {
     'You are given an image showing gray document blocks labeled with [b-xxx] IDs, with black handwritten stylus ink drawn on top (which may include text, math symbols/LaTeX, circles, underlines, or arrows), plus the full serialized text of the active tab.',
     '',
     'DECIDE WHETHER TO ACT:',
-    '- ONLY act if the black handwritten ink clearly ends with "?" (a question) OR "!" (an edit command, e.g., circling a block and writing "remove!", "delete!", "simplify!", "rewrite!", "add proof!", "render as latex!").',
+    '- ONLY act if the black handwritten ink clearly ends with "?" (a question) OR "!" (any edit/insert command — no circle required; e.g., "insert an example!", "add a proof!", "graph sigmoid!", OR circling/underlining a block and writing "remove!", "simplify!", "rewrite!").',
     '- If the handwriting does NOT clearly end with "?" or "!", return strictly: {"action": "none"}',
     '',
     'OUTPUT STRICT JSON ONLY (no markdown fences, no commentary outside JSON):',
@@ -608,7 +608,7 @@ function buildInkAiSystemPrompt() {
     '- {"type": "code", "lang": "python", "code": "..."}',
     '',
     'RULES:',
-    '- Pay close attention to circles, underlines, or arrows pointing to specific [b-xxx] blocks.',
+    '- Pay close attention to circles, underlines, or arrows pointing to specific [b-xxx] blocks. When no circle/arrow is drawn (e.g. "insert an example!" written in blank space or under a section), use the surrounding page context and insert_after the Suggested anchorBlockId (right where the user wrote).',
     '- Escape all LaTeX backslashes properly for valid JSON (e.g. "\\\\frac{1}{\\\\sqrt{d_k}}", "\\\\theta").'
   ].join('\n');
 }
