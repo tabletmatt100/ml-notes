@@ -7,10 +7,8 @@ var inkVisible = true;
 var inkTool = 'pen'; /* 'pen' | 'eraser' */
 var inkWidth = 2.2;
 var inkColor = '#111111';
-var inkAllowTouch = true; /* Default ON so finger & Rapid Draw touch-replays work immediately; toggle for palm-only */
-var inkTouchScrolling = false;
-var inkTouchScrollPointerId = null;
-var inkTouchScrollLastY = 0;
+var inkAllowTouch = false; /* Default OFF: stylus draws, finger tap exits ink mode, finger drag scrolls */
+var inkTouchGesture = null; /* { pointerId, startX, startY, lastY, moved, startTime } */
 
 var inkCanvasEl = null;
 var inkCtx = null;
@@ -85,6 +83,9 @@ function initPageInk() {
     scrollEl.addEventListener('touchmove', function (e) {
       if (inkModeActive) { e.preventDefault(); }
     }, { passive: false });
+    scrollEl.addEventListener('contextmenu', function (e) {
+      if (inkModeActive || inkErasingGesture) { e.preventDefault(); }
+    });
   }
   if (typeof ResizeObserver !== 'undefined') {
     inkResizeObserver = new ResizeObserver(function () {
@@ -136,7 +137,7 @@ function initPageInk() {
     touchBtn.addEventListener('click', function () {
       inkAllowTouch = !inkAllowTouch;
       updateInkUi();
-      showStatus(inkAllowTouch ? 'Finger draw ON' : 'Palm rejection ON (stylus only)', false, 1800);
+      showStatus(inkAllowTouch ? 'Finger draw ON' : 'Stylus only (finger tap exits)', false, 1800);
     });
   }
 
@@ -178,6 +179,8 @@ function setInkMode(active) {
     if (typeof hideEinkCaret === 'function') {
       hideEinkCaret();
     }
+  } else {
+    inkTouchGesture = null;
   }
   updateInkUi();
   scheduleInkRedraw();
@@ -226,7 +229,7 @@ function updateInkUi() {
   var touchBtn = document.getElementById('ink-touch-btn');
   if (touchBtn) {
     touchBtn.classList.toggle('is-active', inkAllowTouch);
-    touchBtn.title = inkAllowTouch ? 'Finger draw ON (tap for palm rejection)' : 'Stylus only (tap to allow finger)';
+    touchBtn.title = inkAllowTouch ? 'Finger draw ON (tap for stylus only)' : 'Stylus only: finger tap exits, drag scrolls (tap for finger draw)';
   }
 
   var visBtn = document.getElementById('ink-visibility-btn');
@@ -362,7 +365,14 @@ function shouldAcceptInkPointer(e) {
 }
 
 function isHardwareEraser(e) {
-  return e.pointerType === 'pen' && (e.button === 5 || (e.buttons & 32) === 32);
+  if (!e || e.pointerType !== 'pen') { return false; }
+  /* Tail eraser (button 5 / buttons & 32) + S Pen / Wacom EMR side barrel buttons (button 2/1 / buttons & 2/4) */
+  return e.button === 5 || e.button === 2 || e.button === 1 ||
+    ((e.buttons & 32) !== 0) || ((e.buttons & 2) !== 0) || ((e.buttons & 4) !== 0);
+}
+
+function isPalmTouch(e) {
+  return (e.width && e.width > 28) || (e.height && e.height > 28);
 }
 
 function getInkDocPoint(e) {
@@ -379,16 +389,26 @@ function getInkDocPoint(e) {
 
 function onInkPointerDown(e) {
   if (!inkModeActive) { return; }
-  /* If palm rejection is ON (stylus only), let 1-finger touch scroll the page smoothly */
+  /* In stylus-only mode, ignore palms/simultaneous touch; finger tap exits ink mode, finger drag scrolls */
   if (e.pointerType === 'touch' && !inkAllowTouch) {
     e.preventDefault();
-    inkTouchScrolling = true;
-    inkTouchScrollPointerId = e.pointerId;
-    inkTouchScrollLastY = e.clientY;
+    if (inkDrawing || isPalmTouch(e)) { return; }
+    inkTouchGesture = {
+      pointerId: e.pointerId,
+      startX: e.clientX,
+      startY: e.clientY,
+      lastY: e.clientY,
+      moved: false,
+      startTime: Date.now()
+    };
     try { inkCanvasEl.setPointerCapture(e.pointerId); } catch (err) {}
     return;
   }
   if (!shouldAcceptInkPointer(e)) { return; }
+  /* If a stylus touches down while a finger/palm touch was tracked, cancel the touch gesture */
+  if (e.pointerType === 'pen') {
+    inkTouchGesture = null;
+  }
   /* If a previous stroke somehow missed pointerup, commit it cleanly instead of locking up */
   if (inkDrawing) {
     finishActiveInkGesture();
@@ -431,13 +451,24 @@ function onInkPointerDown(e) {
 }
 
 function onInkPointerMove(e) {
-  if (inkTouchScrolling && e.pointerId === inkTouchScrollPointerId) {
+  if (inkTouchGesture && e.pointerId === inkTouchGesture.pointerId) {
     e.preventDefault();
-    var scrollEl = document.getElementById('editor-scroll');
-    if (scrollEl) {
-      scrollEl.scrollTop -= (e.clientY - inkTouchScrollLastY);
+    if (isPalmTouch(e)) {
+      inkTouchGesture.moved = true;
+      return;
     }
-    inkTouchScrollLastY = e.clientY;
+    var tdx = e.clientX - inkTouchGesture.startX;
+    var tdy = e.clientY - inkTouchGesture.startY;
+    if (!inkTouchGesture.moved && (tdx * tdx + tdy * tdy > 100)) {
+      inkTouchGesture.moved = true;
+    }
+    if (inkTouchGesture.moved) {
+      var scrollEl = document.getElementById('editor-scroll');
+      if (scrollEl) {
+        scrollEl.scrollTop -= (e.clientY - inkTouchGesture.lastY);
+      }
+    }
+    inkTouchGesture.lastY = e.clientY;
     return;
   }
   if (!inkDrawing || e.pointerId !== inkActivePointerId) { return; }
@@ -445,6 +476,21 @@ function onInkPointerMove(e) {
 
   var events = (typeof e.getCoalescedEvents === 'function') ? e.getCoalescedEvents() : null;
   if (!events || events.length === 0) { events = [e]; }
+
+  /* Handle S Pen side button pressed right as/after tip touches down (or delayed in Android ACTION_DOWN) */
+  if (!inkErasingGesture && isHardwareEraser(e)) {
+    inkErasingGesture = true;
+    if (inkCurrentStroke && inkCurrentStroke.p.length <= 8) {
+      inkCurrentStroke = null;
+      redrawPageInk();
+    } else if (inkCurrentStroke) {
+      var curDoc = getActiveDoc();
+      var curTab = getActiveTab(curDoc);
+      pushUndo(curDoc, 'Ink stroke', false);
+      getTabInk(curTab).push(inkCurrentStroke);
+      inkCurrentStroke = null;
+    }
+  }
 
   if (inkErasingGesture) {
     for (var k = 0; k < events.length; k++) {
@@ -520,11 +566,14 @@ function finishActiveInkGesture() {
 }
 
 function onInkPointerUp(e) {
-  if (inkTouchScrolling && e.pointerId === inkTouchScrollPointerId) {
+  if (inkTouchGesture && e.pointerId === inkTouchGesture.pointerId) {
     e.preventDefault();
     try { inkCanvasEl.releasePointerCapture(e.pointerId); } catch (err) {}
-    inkTouchScrolling = false;
-    inkTouchScrollPointerId = null;
+    var wasTap = e.type === 'pointerup' && !inkTouchGesture.moved && (Date.now() - inkTouchGesture.startTime < 500);
+    inkTouchGesture = null;
+    if (wasTap && inkModeActive) {
+      setInkMode(false);
+    }
     return;
   }
   if (!inkDrawing || e.pointerId !== inkActivePointerId) { return; }
