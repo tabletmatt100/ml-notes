@@ -7,7 +7,10 @@ var inkVisible = true;
 var inkTool = 'pen'; /* 'pen' | 'eraser' */
 var inkWidth = 2.2;
 var inkColor = '#111111';
-var inkAllowTouch = false;
+var inkAllowTouch = true; /* Default ON so finger & Rapid Draw touch-replays work immediately; toggle for palm-only */
+var inkTouchScrolling = false;
+var inkTouchScrollPointerId = null;
+var inkTouchScrollLastY = 0;
 
 var inkCanvasEl = null;
 var inkCtx = null;
@@ -55,6 +58,13 @@ function initPageInk() {
   inkCanvasEl.addEventListener('pointermove', onInkPointerMove, { passive: false });
   inkCanvasEl.addEventListener('pointerup', onInkPointerUp, { passive: false });
   inkCanvasEl.addEventListener('pointercancel', onInkPointerUp, { passive: false });
+  /* Prevent Android Chrome from hijacking stylus/touch drags as scroll when ink mode is active */
+  inkCanvasEl.addEventListener('touchstart', function (e) {
+    if (inkModeActive) { e.preventDefault(); }
+  }, { passive: false });
+  inkCanvasEl.addEventListener('touchmove', function (e) {
+    if (inkModeActive) { e.preventDefault(); }
+  }, { passive: false });
   inkCanvasEl.addEventListener('contextmenu', function (e) {
     if (inkModeActive) { e.preventDefault(); }
   });
@@ -315,8 +325,13 @@ function shouldAcceptInkPointer(e) {
   if (!inkModeActive) { return false; }
   if (e.pointerType === 'pen') { return true; }
   if (e.pointerType === 'mouse') { return e.button === 0 || e.buttons === 1; }
-  if (e.pointerType === 'touch') { return inkAllowTouch; }
-  return false;
+  if (e.pointerType === 'touch') {
+    if (!inkAllowTouch) { return false; }
+    /* Basic palm rejection: ignore wide palm blobs even when touch draw is on */
+    if ((e.width && e.width > 28) || (e.height && e.height > 28)) { return false; }
+    return true;
+  }
+  return true;
 }
 
 function isHardwareEraser(e) {
@@ -336,6 +351,16 @@ function getInkDocPoint(e) {
 }
 
 function onInkPointerDown(e) {
+  if (!inkModeActive) { return; }
+  /* If palm rejection is ON (stylus only), let 1-finger touch scroll the page smoothly */
+  if (e.pointerType === 'touch' && !inkAllowTouch) {
+    e.preventDefault();
+    inkTouchScrolling = true;
+    inkTouchScrollPointerId = e.pointerId;
+    inkTouchScrollLastY = e.clientY;
+    try { inkCanvasEl.setPointerCapture(e.pointerId); } catch (err) {}
+    return;
+  }
   if (!shouldAcceptInkPointer(e)) { return; }
   if (inkDrawing) { return; }
 
@@ -370,6 +395,15 @@ function onInkPointerDown(e) {
 }
 
 function onInkPointerMove(e) {
+  if (inkTouchScrolling && e.pointerId === inkTouchScrollPointerId) {
+    e.preventDefault();
+    var scrollEl = document.getElementById('editor-scroll');
+    if (scrollEl) {
+      scrollEl.scrollTop -= (e.clientY - inkTouchScrollLastY);
+    }
+    inkTouchScrollLastY = e.clientY;
+    return;
+  }
   if (!inkDrawing || e.pointerId !== inkActivePointerId) { return; }
   e.preventDefault();
 
@@ -413,6 +447,13 @@ function onInkPointerMove(e) {
 }
 
 function onInkPointerUp(e) {
+  if (inkTouchScrolling && e.pointerId === inkTouchScrollPointerId) {
+    e.preventDefault();
+    try { inkCanvasEl.releasePointerCapture(e.pointerId); } catch (err) {}
+    inkTouchScrolling = false;
+    inkTouchScrollPointerId = null;
+    return;
+  }
   if (!inkDrawing || e.pointerId !== inkActivePointerId) { return; }
   e.preventDefault();
 

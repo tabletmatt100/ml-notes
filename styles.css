@@ -662,11 +662,8 @@ a.source-item-title:hover {
 
 .page-ink-canvas.is-active {
   pointer-events: auto;
-  cursor: crosshair;
-}
-
-.page-ink-canvas.is-active.allow-touch {
   touch-action: none;
+  cursor: crosshair;
 }
 
 .page-ink-canvas.is-active.is-eraser {
