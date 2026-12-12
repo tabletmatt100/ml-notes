@@ -755,6 +755,17 @@ a.source-item-title:hover {
 .ink-dot-md { width: 7px; height: 7px; }
 .ink-dot-lg { width: 11px; height: 11px; }
 
+.ink-stroke-count {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--muted);
+  padding: 0 5px;
+  min-width: 18px;
+  align-items: center;
+  justify-content: center;
+  user-select: none;
+}
+
 .editor-container {
   max-width: 780px;
   margin: 0 auto;

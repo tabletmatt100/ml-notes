@@ -47,20 +47,14 @@ function initPageInk() {
   inkCanvasEl = document.getElementById('page-ink-canvas');
   if (!inkCanvasEl) { return; }
   inkInitialized = true;
-  try {
-    inkCtx = inkCanvasEl.getContext('2d', { desynchronized: true, alpha: true });
-  } catch (e) {
-    inkCtx = null;
-  }
-  if (!inkCtx) {
-    inkCtx = inkCanvasEl.getContext('2d', { alpha: true });
-  }
+  /* Use standard alpha 2D context: desynchronized:true on large transparent overlays can render blank on Android Chrome */
+  inkCtx = inkCanvasEl.getContext('2d', { alpha: true });
 
-  /* Pointer events for low-latency pen capture */
+  /* Pointer events: down on canvas, move/up/cancel on window so auto-engage never loses pointerup */
   inkCanvasEl.addEventListener('pointerdown', onInkPointerDown, { passive: false });
-  inkCanvasEl.addEventListener('pointermove', onInkPointerMove, { passive: false });
-  inkCanvasEl.addEventListener('pointerup', onInkPointerUp, { passive: false });
-  inkCanvasEl.addEventListener('pointercancel', onInkPointerUp, { passive: false });
+  window.addEventListener('pointermove', onInkPointerMove, { passive: false });
+  window.addEventListener('pointerup', onInkPointerUp, { passive: false });
+  window.addEventListener('pointercancel', onInkPointerUp, { passive: false });
   /* Prevent Android Chrome from hijacking stylus/touch drags as scroll when ink mode is active */
   inkCanvasEl.addEventListener('touchstart', function (e) {
     if (inkModeActive) { e.preventDefault(); }
@@ -240,6 +234,14 @@ function updateInkUi() {
     visBtn.classList.toggle('is-muted', !inkVisible);
     visBtn.title = inkVisible ? 'Hide ink layer' : 'Show ink layer';
   }
+
+  var countEl = document.getElementById('ink-stroke-count');
+  if (countEl && typeof state !== 'undefined' && state) {
+    var tab = getActiveTab();
+    var n = (tab && Array.isArray(tab.ink)) ? tab.ink.length : 0;
+    countEl.textContent = String(n);
+    countEl.style.display = n > 0 ? 'inline-flex' : 'none';
+  }
 }
 
 function scheduleInkRedraw() {
@@ -387,12 +389,21 @@ function onInkPointerDown(e) {
     return;
   }
   if (!shouldAcceptInkPointer(e)) { return; }
-  if (inkDrawing) { return; }
+  /* If a previous stroke somehow missed pointerup, commit it cleanly instead of locking up */
+  if (inkDrawing) {
+    finishActiveInkGesture();
+  }
+  /* Ensure canvas is sized before drawing the first stroke */
+  if (!inkCssW || !inkCssH) {
+    syncInkCanvasSizeAndRedraw();
+  }
 
   e.preventDefault();
   inkDrawing = true;
   inkActivePointerId = e.pointerId;
-  try { inkCanvasEl.setPointerCapture(e.pointerId); } catch (err) {}
+  if (e.target === inkCanvasEl) {
+    try { inkCanvasEl.setPointerCapture(e.pointerId); } catch (err) {}
+  }
 
   var pt = getInkDocPoint(e);
   inkErasingGesture = (inkTool === 'eraser' || isHardwareEraser(e));
@@ -471,18 +482,7 @@ function onInkPointerMove(e) {
   }
 }
 
-function onInkPointerUp(e) {
-  if (inkTouchScrolling && e.pointerId === inkTouchScrollPointerId) {
-    e.preventDefault();
-    try { inkCanvasEl.releasePointerCapture(e.pointerId); } catch (err) {}
-    inkTouchScrolling = false;
-    inkTouchScrollPointerId = null;
-    return;
-  }
-  if (!inkDrawing || e.pointerId !== inkActivePointerId) { return; }
-  e.preventDefault();
-
-  try { inkCanvasEl.releasePointerCapture(e.pointerId); } catch (err) {}
+function finishActiveInkGesture() {
   inkDrawing = false;
   inkActivePointerId = null;
 
@@ -491,6 +491,7 @@ function onInkPointerUp(e) {
     if (inkErasePushedUndo) {
       saveState();
       updateUndoButton();
+      updateInkUi();
     }
     inkErasePushedUndo = false;
     return;
@@ -514,7 +515,23 @@ function onInkPointerUp(e) {
     inkCurrentStroke = null;
     saveState();
     updateUndoButton();
+    updateInkUi();
   }
+}
+
+function onInkPointerUp(e) {
+  if (inkTouchScrolling && e.pointerId === inkTouchScrollPointerId) {
+    e.preventDefault();
+    try { inkCanvasEl.releasePointerCapture(e.pointerId); } catch (err) {}
+    inkTouchScrolling = false;
+    inkTouchScrollPointerId = null;
+    return;
+  }
+  if (!inkDrawing || e.pointerId !== inkActivePointerId) { return; }
+  e.preventDefault();
+
+  try { inkCanvasEl.releasePointerCapture(e.pointerId); } catch (err) {}
+  finishActiveInkGesture();
 }
 
 /* ---------- Stroke Eraser ---------- */
@@ -590,6 +607,7 @@ function clearPageInk() {
   saveState();
   redrawPageInk();
   updateUndoButton();
+  updateInkUi();
   showStatus('Cleared page ink (Ctrl+Z to undo)', false, 2400);
 }
 
