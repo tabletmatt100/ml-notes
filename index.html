@@ -27,6 +27,12 @@
           <span class="ai-status-dot"></span>
           <span id="ai-status-text"></span>
         </div>
+        <button type="button" class="icon-btn" id="ink-toggle-btn" aria-label="Toggle stylus ink mode (Alt+I)" title="Stylus ink (Alt+I)" aria-pressed="false">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12 20h9"></path>
+            <path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"></path>
+          </svg>
+        </button>
         <button type="button" class="icon-btn" id="undo-btn" aria-label="Undo (Ctrl+Z)" title="Undo (Ctrl+Z)" disabled>
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <polyline points="9 14 4 9 9 4"></polyline>
@@ -54,7 +60,63 @@
     <!-- Main Editor -->
     <main class="editor-scroll" id="editor-scroll">
       <div class="editor-container" id="editor-container"></div>
+      <canvas id="page-ink-canvas" class="page-ink-canvas" aria-label="Page handwriting ink layer"></canvas>
     </main>
+
+    <!-- Floating Ink Toolbar (shown when Ink Mode is active) -->
+    <div class="ink-toolbar" id="ink-toolbar" role="toolbar" aria-label="Stylus ink tools">
+      <button type="button" class="ink-btn is-active" id="ink-tool-pen" aria-label="Pen" title="Pen">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M17 3a2.83 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5L17 3z"></path>
+        </svg>
+      </button>
+      <button type="button" class="ink-btn" id="ink-tool-eraser" aria-label="Stroke eraser" title="Stroke eraser (or stylus back)">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M20 20H7L3 16a1 1 0 0 1 0-1.41l9.59-9.59a2 2 0 0 1 2.82 0l5.59 5.59a2 2 0 0 1 0 2.82L15 19.41"></path>
+          <path d="M9.5 8.5l6 6"></path>
+        </svg>
+      </button>
+      <span class="ink-sep" aria-hidden="true"></span>
+      <button type="button" class="ink-btn ink-size-btn" data-width="1.5" aria-label="Fine pen" title="Fine">
+        <span class="ink-dot ink-dot-sm"></span>
+      </button>
+      <button type="button" class="ink-btn ink-size-btn is-active" data-width="2.2" aria-label="Medium pen" title="Medium">
+        <span class="ink-dot ink-dot-md"></span>
+      </button>
+      <button type="button" class="ink-btn ink-size-btn" data-width="4.0" aria-label="Bold pen" title="Bold">
+        <span class="ink-dot ink-dot-lg"></span>
+      </button>
+      <span class="ink-sep" aria-hidden="true"></span>
+      <button type="button" class="ink-btn" id="ink-touch-btn" aria-label="Toggle finger drawing" title="Stylus only (tap to allow finger)">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M18 11V6a2 2 0 0 0-2-2 2 2 0 0 0-2 2"></path>
+          <path d="M14 10V4a2 2 0 0 0-2-2 2 2 0 0 0-2 2v6"></path>
+          <path d="M10 10.5V6a2 2 0 0 0-2-2 2 2 0 0 0-2 2v8"></path>
+          <path d="M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-5.99-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15"></path>
+        </svg>
+      </button>
+      <button type="button" class="ink-btn" id="ink-visibility-btn" aria-label="Show or hide ink" title="Hide ink layer">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path>
+          <circle cx="12" cy="12" r="3"></circle>
+        </svg>
+      </button>
+      <button type="button" class="ink-btn" id="ink-clear-btn" aria-label="Clear page ink" title="Clear page ink">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <polyline points="3 6 5 6 21 6"></polyline>
+          <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"></path>
+          <path d="M10 11v6"></path>
+          <path d="M14 11v6"></path>
+        </svg>
+      </button>
+      <span class="ink-sep" aria-hidden="true"></span>
+      <button type="button" class="ink-btn" id="ink-close-btn" aria-label="Exit ink mode" title="Done (Esc)">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <line x1="18" y1="6" x2="6" y2="18"></line>
+          <line x1="6" y1="6" x2="18" y2="18"></line>
+        </svg>
+      </button>
+    </div>
   </div>
 
   <!-- Sidebar Drawer (hidden by default) -->
@@ -85,6 +147,7 @@
         <span class="kbd">Ctrl+;</span><span>Toggle editor / popup</span>
         <span class="kbd">Esc</span><span>Close popup / last AI</span>
         <span class="kbd">Alt+S</span><span>Toggle sources</span>
+        <span class="kbd">Alt+I</span><span>Toggle stylus ink</span>
         <span class="kbd">Ctrl+B</span><span>Toggle sidebar</span>
         <span class="kbd">Alt+N</span><span>New document</span>
         <span class="kbd">Alt+T</span><span>Insert inline tabs</span>
@@ -161,6 +224,7 @@
   <script src="js/state.js"></script>
   <script src="js/blocks.js"></script>
   <script src="js/ai.js"></script>
+  <script src="js/ink.js"></script>
   <script src="js/app.js"></script>
 </body>
 </html>

@@ -371,6 +371,10 @@ function renderEditor(focusTarget) {
 
   updateUndoButton();
 
+  if (typeof scheduleInkRedraw === 'function') {
+    scheduleInkRedraw();
+  }
+
   if (focusTarget && focusTarget.blockId) {
     focusBlock(focusTarget.blockId, focusTarget.caret);
   }

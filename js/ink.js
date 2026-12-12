@@ -1,0 +1,528 @@
+'use strict';
+
+/* ---------- Whole-Page Freehand Ink Overlay (Boox Stylus + Rapid Draw Ready) ---------- */
+
+var inkModeActive = false;
+var inkVisible = true;
+var inkTool = 'pen'; /* 'pen' | 'eraser' */
+var inkWidth = 2.2;
+var inkColor = '#111111';
+var inkAllowTouch = false;
+
+var inkCanvasEl = null;
+var inkCtx = null;
+var inkDpr = 1;
+var inkCssW = 0;
+var inkCssH = 0;
+var inkOriginX = 0;
+
+var inkDrawing = false;
+var inkActivePointerId = null;
+var inkErasingGesture = false;
+var inkErasePushedUndo = false;
+var inkCurrentStroke = null; /* { id, w, c, p: [...] } */
+var inkLastMidX = 0;
+var inkLastMidY = 0;
+var inkRedrawRaf = null;
+var inkResizeObserver = null;
+
+function getTabInk(tab) {
+  tab = tab || getActiveTab();
+  if (!Array.isArray(tab.ink)) {
+    tab.ink = [];
+  }
+  return tab.ink;
+}
+
+function round1(n) {
+  return Math.round(n * 10) / 10;
+}
+
+function initPageInk() {
+  inkCanvasEl = document.getElementById('page-ink-canvas');
+  if (!inkCanvasEl) { return; }
+  try {
+    inkCtx = inkCanvasEl.getContext('2d', { desynchronized: true, alpha: true });
+  } catch (e) {
+    inkCtx = null;
+  }
+  if (!inkCtx) {
+    inkCtx = inkCanvasEl.getContext('2d', { alpha: true });
+  }
+
+  /* Pointer events for low-latency pen capture */
+  inkCanvasEl.addEventListener('pointerdown', onInkPointerDown, { passive: false });
+  inkCanvasEl.addEventListener('pointermove', onInkPointerMove, { passive: false });
+  inkCanvasEl.addEventListener('pointerup', onInkPointerUp, { passive: false });
+  inkCanvasEl.addEventListener('pointercancel', onInkPointerUp, { passive: false });
+  inkCanvasEl.addEventListener('contextmenu', function (e) {
+    if (inkModeActive) { e.preventDefault(); }
+  });
+
+  /* Keep canvas synced with document height & container width */
+  var scrollEl = document.getElementById('editor-scroll');
+  var containerEl = document.getElementById('editor-container');
+  if (typeof ResizeObserver !== 'undefined') {
+    inkResizeObserver = new ResizeObserver(function () {
+      scheduleInkRedraw();
+    });
+    if (scrollEl) { inkResizeObserver.observe(scrollEl); }
+    if (containerEl) { inkResizeObserver.observe(containerEl); }
+  }
+  window.addEventListener('resize', scheduleInkRedraw);
+
+  /* Wire topbar toggle and floating ink toolbar */
+  var toggleBtn = document.getElementById('ink-toggle-btn');
+  if (toggleBtn) {
+    toggleBtn.addEventListener('click', function () {
+      toggleInkMode();
+    });
+  }
+
+  var penBtn = document.getElementById('ink-tool-pen');
+  if (penBtn) {
+    penBtn.addEventListener('click', function () {
+      inkTool = 'pen';
+      updateInkUi();
+    });
+  }
+
+  var eraserBtn = document.getElementById('ink-tool-eraser');
+  if (eraserBtn) {
+    eraserBtn.addEventListener('click', function () {
+      inkTool = 'eraser';
+      updateInkUi();
+    });
+  }
+
+  var sizeBtns = document.querySelectorAll('.ink-size-btn');
+  sizeBtns.forEach(function (btn) {
+    btn.addEventListener('click', function () {
+      var w = parseFloat(btn.getAttribute('data-width'));
+      if (!isNaN(w) && w > 0) {
+        inkWidth = w;
+        inkTool = 'pen';
+        updateInkUi();
+      }
+    });
+  });
+
+  var touchBtn = document.getElementById('ink-touch-btn');
+  if (touchBtn) {
+    touchBtn.addEventListener('click', function () {
+      inkAllowTouch = !inkAllowTouch;
+      updateInkUi();
+      showStatus(inkAllowTouch ? 'Finger draw ON' : 'Palm rejection ON (stylus only)', false, 1800);
+    });
+  }
+
+  var visBtn = document.getElementById('ink-visibility-btn');
+  if (visBtn) {
+    visBtn.addEventListener('click', function () {
+      inkVisible = !inkVisible;
+      updateInkUi();
+      redrawPageInk();
+    });
+  }
+
+  var clearBtn = document.getElementById('ink-clear-btn');
+  if (clearBtn) {
+    clearBtn.addEventListener('click', clearPageInk);
+  }
+
+  var closeBtn = document.getElementById('ink-close-btn');
+  if (closeBtn) {
+    closeBtn.addEventListener('click', function () {
+      setInkMode(false);
+    });
+  }
+
+  updateInkUi();
+  scheduleInkRedraw();
+}
+
+function setInkMode(active) {
+  inkModeActive = Boolean(active);
+  if (inkModeActive && !inkVisible) {
+    inkVisible = true;
+  }
+  if (inkModeActive) {
+    /* Blur any active textarea so E-ink caret and soft keyboard stay out of the way */
+    if (document.activeElement && document.activeElement.blur) {
+      document.activeElement.blur();
+    }
+    if (typeof hideEinkCaret === 'function') {
+      hideEinkCaret();
+    }
+  }
+  updateInkUi();
+  scheduleInkRedraw();
+}
+
+function toggleInkMode() {
+  setInkMode(!inkModeActive);
+}
+
+function updateInkUi() {
+  var toggleBtn = document.getElementById('ink-toggle-btn');
+  if (toggleBtn) {
+    toggleBtn.classList.toggle('is-active', inkModeActive);
+    toggleBtn.setAttribute('aria-pressed', inkModeActive ? 'true' : 'false');
+  }
+
+  var toolbar = document.getElementById('ink-toolbar');
+  if (toolbar) {
+    toolbar.classList.toggle('open', inkModeActive);
+  }
+
+  if (inkCanvasEl) {
+    inkCanvasEl.classList.toggle('is-active', inkModeActive);
+    inkCanvasEl.classList.toggle('is-hidden', !inkVisible);
+    inkCanvasEl.classList.toggle('allow-touch', inkAllowTouch);
+    inkCanvasEl.classList.toggle('is-eraser', inkModeActive && inkTool === 'eraser');
+  }
+
+  var penBtn = document.getElementById('ink-tool-pen');
+  if (penBtn) { penBtn.classList.toggle('is-active', inkTool === 'pen'); }
+
+  var eraserBtn = document.getElementById('ink-tool-eraser');
+  if (eraserBtn) { eraserBtn.classList.toggle('is-active', inkTool === 'eraser'); }
+
+  var sizeBtns = document.querySelectorAll('.ink-size-btn');
+  sizeBtns.forEach(function (btn) {
+    var w = parseFloat(btn.getAttribute('data-width'));
+    btn.classList.toggle('is-active', inkTool === 'pen' && Math.abs(w - inkWidth) < 0.2);
+  });
+
+  var touchBtn = document.getElementById('ink-touch-btn');
+  if (touchBtn) {
+    touchBtn.classList.toggle('is-active', inkAllowTouch);
+    touchBtn.title = inkAllowTouch ? 'Finger draw ON (tap for palm rejection)' : 'Stylus only (tap to allow finger)';
+  }
+
+  var visBtn = document.getElementById('ink-visibility-btn');
+  if (visBtn) {
+    visBtn.classList.toggle('is-muted', !inkVisible);
+    visBtn.title = inkVisible ? 'Hide ink layer' : 'Show ink layer';
+  }
+}
+
+function scheduleInkRedraw() {
+  if (inkRedrawRaf) { return; }
+  inkRedrawRaf = requestAnimationFrame(function () {
+    inkRedrawRaf = null;
+    syncInkCanvasSizeAndRedraw();
+  });
+}
+
+function syncInkCanvasSizeAndRedraw() {
+  if (!inkCanvasEl || !inkCtx) { return; }
+  var scrollEl = document.getElementById('editor-scroll');
+  var containerEl = document.getElementById('editor-container');
+  if (!scrollEl) { return; }
+
+  var cssW = Math.max(1, scrollEl.clientWidth);
+  var cssH = Math.max(scrollEl.clientHeight, scrollEl.scrollHeight, 1);
+  var originX = containerEl ? containerEl.offsetLeft : 0;
+
+  /* Cap canvas backing store height to 8192px to stay well inside Android Chrome limits */
+  var rawDpr = window.devicePixelRatio || 1;
+  var maxDprForHeight = 8192 / cssH;
+  var dpr = Math.max(1, Math.min(rawDpr, 2, maxDprForHeight));
+
+  var targetW = Math.round(cssW * dpr);
+  var targetH = Math.round(cssH * dpr);
+
+  var sizeChanged = (inkCanvasEl.width !== targetW || inkCanvasEl.height !== targetH);
+  inkCssW = cssW;
+  inkCssH = cssH;
+  inkDpr = dpr;
+  inkOriginX = originX;
+
+  if (sizeChanged) {
+    inkCanvasEl.style.width = cssW + 'px';
+    inkCanvasEl.style.height = cssH + 'px';
+    inkCanvasEl.width = targetW;
+    inkCanvasEl.height = targetH;
+  }
+
+  redrawPageInk();
+}
+
+function configureInkContext(width, color) {
+  inkCtx.setTransform(inkDpr, 0, 0, inkDpr, 0, 0);
+  inkCtx.lineCap = 'round';
+  inkCtx.lineJoin = 'round';
+  inkCtx.strokeStyle = color || inkColor;
+  inkCtx.fillStyle = color || inkColor;
+  inkCtx.lineWidth = width || inkWidth;
+}
+
+function drawStrokeOnCtx(stroke) {
+  if (!stroke || !Array.isArray(stroke.p) || stroke.p.length < 2) { return; }
+  var pts = stroke.p;
+  var ox = inkOriginX;
+  configureInkContext(stroke.w || 2.2, stroke.c || '#111111');
+
+  if (pts.length === 2) {
+    /* Single dot tap */
+    inkCtx.beginPath();
+    inkCtx.arc(pts[0] + ox, pts[1], Math.max(1, (stroke.w || 2.2) * 0.5), 0, Math.PI * 2);
+    inkCtx.fill();
+    return;
+  }
+
+  inkCtx.beginPath();
+  inkCtx.moveTo(pts[0] + ox, pts[1]);
+  if (pts.length === 4) {
+    inkCtx.lineTo(pts[2] + ox, pts[3]);
+    inkCtx.stroke();
+    return;
+  }
+
+  for (var i = 2; i < pts.length - 2; i += 2) {
+    var cx = pts[i] + ox;
+    var cy = pts[i + 1];
+    var nx = pts[i + 2] + ox;
+    var ny = pts[i + 3];
+    var mx = (cx + nx) * 0.5;
+    var my = (cy + ny) * 0.5;
+    inkCtx.quadraticCurveTo(cx, cy, mx, my);
+  }
+  var lastIdx = pts.length - 2;
+  inkCtx.lineTo(pts[lastIdx] + ox, pts[lastIdx + 1]);
+  inkCtx.stroke();
+}
+
+function redrawPageInk() {
+  if (!inkCanvasEl || !inkCtx) { return; }
+  inkCtx.setTransform(1, 0, 0, 1, 0, 0);
+  inkCtx.clearRect(0, 0, inkCanvasEl.width, inkCanvasEl.height);
+  if (!inkVisible) { return; }
+
+  var tab = getActiveTab();
+  var strokes = tab && Array.isArray(tab.ink) ? tab.ink : [];
+  for (var i = 0; i < strokes.length; i++) {
+    drawStrokeOnCtx(strokes[i]);
+  }
+  if (inkCurrentStroke) {
+    drawStrokeOnCtx(inkCurrentStroke);
+  }
+}
+
+/* ---------- Pointer Capture & Incremental Stroke Rendering ---------- */
+function shouldAcceptInkPointer(e) {
+  if (!inkModeActive) { return false; }
+  if (e.pointerType === 'pen') { return true; }
+  if (e.pointerType === 'mouse') { return e.button === 0 || e.buttons === 1; }
+  if (e.pointerType === 'touch') { return inkAllowTouch; }
+  return false;
+}
+
+function isHardwareEraser(e) {
+  return e.pointerType === 'pen' && (e.button === 5 || (e.buttons & 32) === 32);
+}
+
+function getInkDocPoint(e) {
+  var rect = inkCanvasEl.getBoundingClientRect();
+  var cx = e.clientX - rect.left;
+  var cy = e.clientY - rect.top;
+  return {
+    x: round1(cx - inkOriginX),
+    y: round1(cy),
+    cx: cx,
+    cy: cy
+  };
+}
+
+function onInkPointerDown(e) {
+  if (!shouldAcceptInkPointer(e)) { return; }
+  if (inkDrawing) { return; }
+
+  e.preventDefault();
+  inkDrawing = true;
+  inkActivePointerId = e.pointerId;
+  try { inkCanvasEl.setPointerCapture(e.pointerId); } catch (err) {}
+
+  var pt = getInkDocPoint(e);
+  inkErasingGesture = (inkTool === 'eraser' || isHardwareEraser(e));
+  inkErasePushedUndo = false;
+
+  if (inkErasingGesture) {
+    eraseStrokesNear(pt.x, pt.y);
+    return;
+  }
+
+  inkCurrentStroke = {
+    id: uid('sk'),
+    w: inkWidth,
+    c: inkColor,
+    p: [pt.x, pt.y]
+  };
+  inkLastMidX = pt.cx;
+  inkLastMidY = pt.cy;
+
+  /* Draw initial dot immediately for crisp feedback */
+  configureInkContext(inkWidth, inkColor);
+  inkCtx.beginPath();
+  inkCtx.arc(pt.cx, pt.cy, Math.max(0.8, inkWidth * 0.45), 0, Math.PI * 2);
+  inkCtx.fill();
+}
+
+function onInkPointerMove(e) {
+  if (!inkDrawing || e.pointerId !== inkActivePointerId) { return; }
+  e.preventDefault();
+
+  var events = (typeof e.getCoalescedEvents === 'function') ? e.getCoalescedEvents() : null;
+  if (!events || events.length === 0) { events = [e]; }
+
+  if (inkErasingGesture) {
+    for (var k = 0; k < events.length; k++) {
+      var ep = getInkDocPoint(events[k]);
+      eraseStrokesNear(ep.x, ep.y);
+    }
+    return;
+  }
+
+  if (!inkCurrentStroke) { return; }
+  configureInkContext(inkCurrentStroke.w, inkCurrentStroke.c);
+
+  var pts = inkCurrentStroke.p;
+  for (var i = 0; i < events.length; i++) {
+    var pt = getInkDocPoint(events[i]);
+    var prevX = pts[pts.length - 2];
+    var prevY = pts[pts.length - 1];
+    var dx = pt.x - prevX;
+    var dy = pt.y - prevY;
+    if (dx * dx + dy * dy < 1.44) { continue; } /* skip sub-1.2px jitter */
+
+    var prevCx = prevX + inkOriginX;
+    var prevCy = prevY;
+    var midX = (prevCx + pt.cx) * 0.5;
+    var midY = (prevCy + pt.cy) * 0.5;
+
+    inkCtx.beginPath();
+    inkCtx.moveTo(inkLastMidX, inkLastMidY);
+    inkCtx.quadraticCurveTo(prevCx, prevCy, midX, midY);
+    inkCtx.stroke();
+
+    inkLastMidX = midX;
+    inkLastMidY = midY;
+    pts.push(pt.x, pt.y);
+  }
+}
+
+function onInkPointerUp(e) {
+  if (!inkDrawing || e.pointerId !== inkActivePointerId) { return; }
+  e.preventDefault();
+
+  try { inkCanvasEl.releasePointerCapture(e.pointerId); } catch (err) {}
+  inkDrawing = false;
+  inkActivePointerId = null;
+
+  if (inkErasingGesture) {
+    inkErasingGesture = false;
+    if (inkErasePushedUndo) {
+      saveState();
+      updateUndoButton();
+    }
+    inkErasePushedUndo = false;
+    return;
+  }
+
+  if (inkCurrentStroke) {
+    var pts = inkCurrentStroke.p;
+    if (pts.length >= 4) {
+      var lastCx = pts[pts.length - 2] + inkOriginX;
+      var lastCy = pts[pts.length - 1];
+      configureInkContext(inkCurrentStroke.w, inkCurrentStroke.c);
+      inkCtx.beginPath();
+      inkCtx.moveTo(inkLastMidX, inkLastMidY);
+      inkCtx.lineTo(lastCx, lastCy);
+      inkCtx.stroke();
+    }
+    var doc = getActiveDoc();
+    var tab = getActiveTab(doc);
+    pushUndo(doc, 'Ink stroke', false);
+    getTabInk(tab).push(inkCurrentStroke);
+    inkCurrentStroke = null;
+    saveState();
+    updateUndoButton();
+  }
+}
+
+/* ---------- Stroke Eraser ---------- */
+function distSqPointToSegment(px, py, ax, ay, bx, by) {
+  var abx = bx - ax;
+  var aby = by - ay;
+  var lenSq = abx * abx + aby * aby;
+  if (lenSq === 0) {
+    var dx0 = px - ax;
+    var dy0 = py - ay;
+    return dx0 * dx0 + dy0 * dy0;
+  }
+  var t = ((px - ax) * abx + (py - ay) * aby) / lenSq;
+  if (t < 0) { t = 0; }
+  else if (t > 1) { t = 1; }
+  var cx = ax + t * abx;
+  var cy = ay + t * aby;
+  var dx = px - cx;
+  var dy = py - cy;
+  return dx * dx + dy * dy;
+}
+
+function strokeHitByPoint(stroke, x, y, radius) {
+  var pts = stroke && stroke.p;
+  if (!pts || pts.length < 2) { return false; }
+  var r = radius + (stroke.w || 2) * 0.5;
+  var rSq = r * r;
+  if (pts.length === 2) {
+    var dx = x - pts[0];
+    var dy = y - pts[1];
+    return (dx * dx + dy * dy) <= rSq;
+  }
+  for (var i = 0; i < pts.length - 2; i += 2) {
+    if (distSqPointToSegment(x, y, pts[i], pts[i + 1], pts[i + 2], pts[i + 3]) <= rSq) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function eraseStrokesNear(x, y) {
+  var doc = getActiveDoc();
+  var tab = getActiveTab(doc);
+  if (!Array.isArray(tab.ink) || tab.ink.length === 0) { return; }
+
+  var hitIdx = [];
+  for (var i = 0; i < tab.ink.length; i++) {
+    if (strokeHitByPoint(tab.ink[i], x, y, 12)) {
+      hitIdx.push(i);
+    }
+  }
+  if (hitIdx.length === 0) { return; }
+
+  if (!inkErasePushedUndo) {
+    pushUndo(doc, 'Erase ink', false);
+    inkErasePushedUndo = true;
+  }
+  for (var j = hitIdx.length - 1; j >= 0; j--) {
+    tab.ink.splice(hitIdx[j], 1);
+  }
+  redrawPageInk();
+}
+
+function clearPageInk() {
+  var doc = getActiveDoc();
+  var tab = getActiveTab(doc);
+  if (!Array.isArray(tab.ink) || tab.ink.length === 0) {
+    showStatus('No ink on this page', false, 1600);
+    return;
+  }
+  pushUndo(doc, 'Clear page ink', false);
+  tab.ink = [];
+  saveState();
+  redrawPageInk();
+  updateUndoButton();
+  showStatus('Cleared page ink (Ctrl+Z to undo)', false, 2400);
+}

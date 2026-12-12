@@ -33,7 +33,7 @@ function removeDoc(docId) {
   if (idx === -1) { return; }
   var doc = state.docs[idx];
   var hasContent = doc.tabs.some(function (t) {
-    return t.blocks.some(function (b) { return b.type !== 'text' || (b.text && b.text.trim()); });
+    return (Array.isArray(t.ink) && t.ink.length > 0) || t.blocks.some(function (b) { return b.type !== 'text' || (b.text && b.text.trim()); });
   });
   if (hasContent && !window.confirm('Remove "' + (doc.title || 'Untitled') + '"?')) {
     return;
@@ -388,6 +388,11 @@ function initEvents() {
         e.preventDefault();
         return;
       }
+      if (typeof inkModeActive !== 'undefined' && inkModeActive) {
+        e.preventDefault();
+        setInkMode(false);
+        return;
+      }
     }
 
     /* Ctrl+; or Alt+; toggles focus between editor (where you were) and Gemini popup input */
@@ -443,6 +448,13 @@ function initEvents() {
     if (e.altKey && !mod && e.key.toLowerCase() === 's') {
       e.preventDefault();
       toggleSourcesSidebar();
+      return;
+    }
+
+    /* Alt+I: toggle whole-page stylus ink mode */
+    if (e.altKey && !mod && e.key.toLowerCase() === 'i') {
+      e.preventDefault();
+      if (typeof toggleInkMode === 'function') { toggleInkMode(); }
       return;
     }
 
@@ -596,6 +608,7 @@ document.addEventListener('DOMContentLoaded', function () {
   loadState();
   initEvents();
   initEinkCaret();
+  if (typeof initPageInk === 'function') { initPageInk(); }
   renderAll();
   focusEditorBottom();
   syncNotesWithGist(true);
