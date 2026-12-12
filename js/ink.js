@@ -72,6 +72,23 @@ function initPageInk() {
   /* Keep canvas synced with document height & container width */
   var scrollEl = document.getElementById('editor-scroll');
   var containerEl = document.getElementById('editor-container');
+
+  /* Auto-engage ink mode the moment a Boox stylus touches the page (even if pen button wasn't tapped) */
+  if (scrollEl) {
+    scrollEl.addEventListener('pointerdown', function (e) {
+      if (inkModeActive || e.pointerType !== 'pen') { return; }
+      if (e.target && e.target.closest && e.target.closest('button, a, summary, select, .qa-input, .block-action-btn')) {
+        return;
+      }
+      e.preventDefault();
+      e.stopPropagation();
+      setInkMode(true);
+      onInkPointerDown(e);
+    }, { capture: true, passive: false });
+    scrollEl.addEventListener('touchmove', function (e) {
+      if (inkModeActive) { e.preventDefault(); }
+    }, { passive: false });
+  }
   if (typeof ResizeObserver !== 'undefined') {
     inkResizeObserver = new ResizeObserver(function () {
       scheduleInkRedraw();
@@ -183,6 +200,11 @@ function updateInkUi() {
   var toolbar = document.getElementById('ink-toolbar');
   if (toolbar) {
     toolbar.classList.toggle('open', inkModeActive);
+  }
+
+  var scrollEl = document.getElementById('editor-scroll');
+  if (scrollEl) {
+    scrollEl.classList.toggle('ink-mode-active', inkModeActive);
   }
 
   if (inkCanvasEl) {

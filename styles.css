@@ -648,6 +648,12 @@ a.source-item-title:hover {
   cursor: text;
 }
 
+.editor-scroll.ink-mode-active {
+  overflow-y: hidden;
+  touch-action: none;
+  overscroll-behavior: none;
+}
+
 /* ---------- Whole-Page Freehand Ink Overlay ---------- */
 .page-ink-canvas {
   position: absolute;
