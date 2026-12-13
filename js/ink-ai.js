@@ -1665,6 +1665,173 @@ function parseOcrBlocksFromGemini(raw) {
   return [];
 }
 
+function getRenderedLineBounds(el, baseLeft, baseTop) {
+  if (!el) { return null; }
+  var rects = [];
+  if (document.createRange) {
+    try {
+      var range = document.createRange();
+      range.selectNodeContents(el);
+      var raw = range.getClientRects();
+      for (var i = 0; i < raw.length; i++) {
+        var r = raw[i];
+        if (r.width > 0.5 && r.height > 0.5) {
+          rects.push({
+            minX: r.left - baseLeft,
+            maxX: r.right - baseLeft,
+            minY: r.top - baseTop,
+            maxY: r.bottom - baseTop
+          });
+        }
+      }
+    } catch (err) {}
+  }
+  if (rects.length === 0) {
+    var er = el.getBoundingClientRect();
+    if (er.width <= 0 && er.height <= 0) { return null; }
+    rects.push({
+      minX: er.left - baseLeft,
+      maxX: er.right - baseLeft,
+      minY: er.top - baseTop,
+      maxY: er.bottom - baseTop
+    });
+  }
+
+  /* First line bounds (near smallest minY) and last line bounds (near largest maxY) */
+  var minTop = Infinity;
+  var maxBot = -Infinity;
+  for (var j = 0; j < rects.length; j++) {
+    if (rects[j].minY < minTop) { minTop = rects[j].minY; }
+    if (rects[j].maxY > maxBot) { maxBot = rects[j].maxY; }
+  }
+
+  var firstLine = { minX: Infinity, maxX: -Infinity, minY: Infinity, maxY: -Infinity };
+  var lastLine = { minX: Infinity, maxX: -Infinity, minY: Infinity, maxY: -Infinity };
+  for (var k = 0; k < rects.length; k++) {
+    var rc = rects[k];
+    if (rc.minY <= minTop + 14) {
+      if (rc.minX < firstLine.minX) { firstLine.minX = rc.minX; }
+      if (rc.maxX > firstLine.maxX) { firstLine.maxX = rc.maxX; }
+      if (rc.minY < firstLine.minY) { firstLine.minY = rc.minY; }
+      if (rc.maxY > firstLine.maxY) { firstLine.maxY = rc.maxY; }
+    }
+    if (rc.maxY >= maxBot - 14) {
+      if (rc.minX < lastLine.minX) { lastLine.minX = rc.minX; }
+      if (rc.maxX > lastLine.maxX) { lastLine.maxX = rc.maxX; }
+      if (rc.minY < lastLine.minY) { lastLine.minY = rc.minY; }
+      if (rc.maxY > lastLine.maxY) { lastLine.maxY = rc.maxY; }
+    }
+  }
+  return { firstLine: firstLine, lastLine: lastLine };
+}
+
+function findInlineOcrTarget(tab, clusterBox) {
+  if (!tab || !clusterBox) { return null; }
+  var container = document.getElementById('editor-container');
+  if (!container) { return null; }
+  var refCanvas = document.getElementById('page-ink-canvas');
+  var baseLeft = refCanvas
+    ? (refCanvas.getBoundingClientRect().left + (typeof inkOriginX === 'number' ? inkOriginX : 0))
+    : container.getBoundingClientRect().left;
+  var baseTop = refCanvas
+    ? refCanvas.getBoundingClientRect().top
+    : container.getBoundingClientRect().top;
+
+  var els = container.querySelectorAll('[data-block-id]');
+  var best = null;
+  var bestDist = Infinity;
+
+  for (var i = 0; i < els.length; i++) {
+    var el = els[i];
+    var bid = el.getAttribute('data-block-id');
+    if (!bid) { continue; }
+    var loc = findBlockLoc(tab, bid);
+    if (!loc || !loc.block) { continue; }
+    var blk = loc.block;
+
+    if (blk.type === 'text') {
+      if (blk.pendingAi || !blk.text || !blk.text.trim()) { continue; }
+      if (typeof classifyTextBlock === 'function' && classifyTextBlock(blk.text).kind === 'hr') { continue; }
+      var view = el.querySelector('.block-view');
+      var targetEl = (view && view.querySelector('.list-content')) || view;
+      var bounds = getRenderedLineBounds(targetEl, baseLeft, baseTop);
+      if (!bounds) { continue; }
+
+      var lastL = bounds.lastLine;
+      var firstL = bounds.firstLine;
+      var lastCy = (lastL.minY + lastL.maxY) * 0.5;
+      var firstCy = (firstL.minY + firstL.maxY) * 0.5;
+
+      /* Written to the right of the last line of this text block */
+      if (
+        clusterBox.cy >= lastL.minY - 16 &&
+        clusterBox.cy <= lastL.maxY + 16 &&
+        clusterBox.minX >= lastL.maxX - 28 &&
+        clusterBox.cx > lastL.maxX - 8
+      ) {
+        var distAfter = Math.abs(clusterBox.cy - lastCy) + Math.max(0, clusterBox.minX - lastL.maxX) * 0.15;
+        if (distAfter < bestDist) {
+          bestDist = distAfter;
+          best = { blockId: bid, type: 'text', position: 'after' };
+        }
+      } else if (
+        /* Written to the left of the first line of this text block */
+        clusterBox.cy >= firstL.minY - 16 &&
+        clusterBox.cy <= firstL.maxY + 16 &&
+        clusterBox.maxX <= firstL.minX + 24 &&
+        clusterBox.cx < firstL.minX
+      ) {
+        var distBefore = Math.abs(clusterBox.cy - firstCy) + Math.max(0, firstL.minX - clusterBox.maxX) * 0.15;
+        if (distBefore < bestDist) {
+          bestDist = distBefore;
+          best = { blockId: bid, type: 'text', position: 'before' };
+        }
+      }
+    } else if (blk.type === 'math' && blk.tex && blk.tex.trim()) {
+      var katexEl = el.querySelector('.katex') || el;
+      var kr = katexEl.getBoundingClientRect();
+      if (kr.width <= 0 && kr.height <= 0) { continue; }
+      var mMinX = kr.left - baseLeft;
+      var mMaxX = kr.right - baseLeft;
+      var mMinY = kr.top - baseTop;
+      var mMaxY = kr.bottom - baseTop;
+      var mCy = (mMinY + mMaxY) * 0.5;
+      if (
+        clusterBox.cy >= mMinY - 16 &&
+        clusterBox.cy <= mMaxY + 16 &&
+        clusterBox.minX >= mMaxX - 24 &&
+        clusterBox.cx > mMaxX - 6
+      ) {
+        var distMath = Math.abs(clusterBox.cy - mCy) + Math.max(0, clusterBox.minX - mMaxX) * 0.15;
+        if (distMath < bestDist) {
+          bestDist = distMath;
+          best = { blockId: bid, type: 'math', position: 'after' };
+        }
+      }
+    }
+  }
+  return best;
+}
+
+function buildInlineOcrSnippet(normBlocks) {
+  if (!Array.isArray(normBlocks) || normBlocks.length === 0) { return null; }
+  var pieces = [];
+  for (var i = 0; i < normBlocks.length; i++) {
+    var b = normBlocks[i];
+    if (!b) { continue; }
+    if (b.type === 'text') {
+      var t = String(b.text || '').replace(/\s*\n+\s*/g, ' ').trim();
+      if (t) { pieces.push(t); }
+    } else if (b.type === 'math') {
+      var tex = String(b.tex || '').trim();
+      if (tex) { pieces.push('$' + tex + '$'); }
+    } else {
+      return null;
+    }
+  }
+  return pieces.length ? pieces.join(' ') : null;
+}
+
 function ocrInkCluster(doc, tab, cluster) {
   if (!doc || !tab || !Array.isArray(cluster) || cluster.length === 0) {
     showStatus('No handwriting to OCR', false, 2000);
@@ -1681,6 +1848,7 @@ function ocrInkCluster(doc, tab, cluster) {
   var docId = doc.id;
   var tabId = tab.id;
   var clusterBox = getClusterBBox(cluster);
+  var inlineTarget = findInlineOcrTarget(tab, clusterBox);
   var pngBase64 = renderStrokesOnlyPng(cluster);
 
   inkAiInFlight = true;
@@ -1712,10 +1880,43 @@ function ocrInkCluster(doc, tab, cluster) {
     var curTab = curDoc.tabs.find(function (t) { return t.id === tabId; });
     if (!curTab) { return; }
 
-    var insertIdx = findInsertionIndexForY(curTab, clusterBox.cy);
+    var mergedInline = false;
     pushUndo(curDoc, 'OCR handwriting', true);
     removeClusterFromTab(curTab, cluster);
-    curTab.blocks.splice.apply(curTab.blocks, [insertIdx, 0].concat(normBlocks));
+
+    if (inlineTarget) {
+      var targetLoc = findBlockLoc(curTab, inlineTarget.blockId);
+      if (targetLoc && targetLoc.block) {
+        if (inlineTarget.type === 'text' && targetLoc.block.type === 'text') {
+          var inlineStr = buildInlineOcrSnippet(normBlocks);
+          if (inlineStr) {
+            if (inlineTarget.position === 'before') {
+              var parts = (typeof splitTextBlockPrefix === 'function')
+                ? splitTextBlockPrefix(targetLoc.block.text)
+                : { prefix: '', body: targetLoc.block.text || '' };
+              targetLoc.block.text = parts.prefix + inlineStr + ' ' + parts.body.replace(/^\s+/, '');
+            } else {
+              var existing = String(targetLoc.block.text || '').replace(/\s+$/, '');
+              var sep = /^[,.;:!?\)\]]/.test(inlineStr) ? '' : ' ';
+              targetLoc.block.text = existing + sep + inlineStr;
+            }
+            mergedInline = true;
+          }
+        } else if (inlineTarget.type === 'math' && targetLoc.block.type === 'math') {
+          var allMath = normBlocks.every(function (b) { return b && b.type === 'math' && b.tex; });
+          if (allMath) {
+            var extraTex = normBlocks.map(function (b) { return String(b.tex || '').trim(); }).join(' ');
+            targetLoc.block.tex = String(targetLoc.block.tex || '').trim() + ' ' + extraTex;
+            mergedInline = true;
+          }
+        }
+      }
+    }
+
+    if (!mergedInline) {
+      var insertIdx = findInsertionIndexForY(curTab, clusterBox.cy);
+      curTab.blocks.splice.apply(curTab.blocks, [insertIdx, 0].concat(normBlocks));
+    }
 
     var lastB = curTab.blocks[curTab.blocks.length - 1];
     if (lastB && lastB.type !== 'text') {
@@ -1728,7 +1929,7 @@ function ocrInkCluster(doc, tab, cluster) {
       redrawPageInk();
       updateInkUi();
     }
-    showStatus('Converted handwriting to text/LaTeX', false, 2400);
+    showStatus(mergedInline ? 'Appended handwriting inline' : 'Converted handwriting to text/LaTeX', false, 2400);
   }).catch(function (err) {
     var msg = (err && err.message) ? err.message : 'Request failed';
     showStatus('OCR error: ' + msg, false, 4000);
