@@ -1087,7 +1087,7 @@ function updateGeminiSizeButtons() {
   });
   var inp = document.getElementById('gemini-ask-input');
   if (inp) {
-    inp.placeholder = isAgy ? 'Ask agy (question or edit)...' : 'Ask Gemini (question or edit)...';
+    inp.placeholder = '';
   }
 }
 
@@ -1427,7 +1427,7 @@ function reopenLastEditConvo() {
   if (ov) { ov.classList.add('open'); }
   var inp = document.getElementById('gemini-ask-input');
   if (inp) {
-    inp.placeholder = popupBackend === 'agy' ? 'Follow up with agy (question or edit)...' : 'Follow up (question or edit)...';
+    inp.placeholder = '';
   }
   renderGeminiMessages();
   if (inp) { setTimeout(function () { inp.focus(); }, 10); }
@@ -1473,7 +1473,7 @@ function openGeminiPopupWithAnswer(q, a, sources, backend, agyConvId) {
   if (ov) { ov.classList.add('open'); }
   var inp = document.getElementById('gemini-ask-input');
   if (inp) {
-    inp.placeholder = popupBackend === 'agy' ? 'Ask agy a follow-up...' : 'Ask a follow-up...';
+    inp.placeholder = '';
   }
   renderGeminiMessages();
   if (inp) {
@@ -1487,7 +1487,7 @@ function closeGeminiPopup() {
   if (inp) {
     inp.value = '';
     inp.style.height = '';
-    inp.placeholder = 'Ask a follow-up...';
+    inp.placeholder = '';
     inp.blur();
   }
   geminiIsMinimized = false;

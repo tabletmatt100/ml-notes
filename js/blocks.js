@@ -1268,7 +1268,7 @@ function popOutQaBlock(block) {
   if (ov) { ov.classList.add('open'); }
   var inp = document.getElementById('gemini-ask-input');
   if (inp) {
-    inp.placeholder = popupBackend === 'agy' ? 'Ask agy a follow-up...' : 'Ask a follow-up...';
+    inp.placeholder = '';
   }
   renderGeminiMessages();
   if (inp) { setTimeout(function () { inp.focus(); }, 10); }
@@ -1365,7 +1365,7 @@ function buildQaBlock(block, idx, tab) {
   inp.rows = 1;
   inp.className = 'inline-qa-input';
   inp.autocomplete = 'off';
-  inp.placeholder = block.backend === 'agy' ? 'Ask agy a follow-up...' : 'Ask a follow-up...';
+  inp.placeholder = '';
   function resizeQaInput() {
     inp.style.height = 'auto';
     inp.style.height = Math.min(120, Math.max(38, inp.scrollHeight)) + 'px';
@@ -1458,7 +1458,7 @@ function buildQaBlock(block, idx, tab) {
       navBackendBtn.textContent = block.backend === 'agy' ? 'agy' : 'Gemini';
       navBackendBtn.classList.toggle('is-agy', block.backend === 'agy');
     }
-    inp.placeholder = block.backend === 'agy' ? 'Ask agy (question or edit)...' : 'Ask Gemini (question or edit)...';
+    inp.placeholder = '';
 
     msgBox.innerHTML =
       '<div class="gemini-msg gemini-msg-user' + (turns.length === 1 ? ' has-inline-close' : '') + '">' +

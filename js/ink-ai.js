@@ -327,14 +327,14 @@ function looksLikeTrailingPunctuation(strokes, lastStroke) {
 }
 
 function looksLikeCircleStroke(stroke, allStrokes, tab) {
-  if (!stroke || !Array.isArray(stroke.p) || stroke.p.length < 16) {
+  if (!stroke || !Array.isArray(stroke.p) || stroke.p.length < 12) {
     return false;
   }
   var pts = stroke.p;
   var bbox = getStrokeBBox(stroke);
-  /* Reject tiny letters like o/0/a/e while allowing circles around a word, symbol, or line */
-  if (bbox.width < 32 || bbox.height < 18) { return false; }
-  if (bbox.width * bbox.height < 800) { return false; }
+  /* Reject tiny letters like o/0/a/e while allowing circles around a symbol, word, or line */
+  if (bbox.width < 24 || bbox.height < 16) { return false; }
+  if (bbox.width * bbox.height < 480) { return false; }
   var aspect = Math.max(bbox.width, bbox.height) / Math.max(1, Math.min(bbox.width, bbox.height));
   if (aspect > 10) { return false; }
 
@@ -364,9 +364,9 @@ function looksLikeCircleStroke(stroke, allStrokes, tab) {
     return false;
   }
 
-  /* Must sweep at least ~240 deg predominantly in one rotational direction */
+  /* Must sweep at least ~225 deg predominantly in one rotational direction */
   var absWinding = Math.abs(totalSignedAngle);
-  if (absWinding < 4.2 || totalAbsAngle <= 0 || (absWinding / totalAbsAngle) < 0.70) {
+  if (absWinding < 3.9 || totalAbsAngle <= 0 || (absWinding / totalAbsAngle) < 0.68) {
     return false;
   }
 
