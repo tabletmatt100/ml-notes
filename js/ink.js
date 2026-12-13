@@ -255,7 +255,11 @@ function syncInkCanvasSizeAndRedraw() {
   if (!scrollEl) { return; }
 
   var cssW = Math.max(1, scrollEl.clientWidth);
-  var cssH = Math.max(scrollEl.clientHeight, scrollEl.scrollHeight, 1);
+  /* Measure content height from editor-container, not scrollEl.scrollHeight, so the canvas can never feed back into itself */
+  var contentH = containerEl
+    ? (containerEl.offsetTop + containerEl.offsetHeight + 160)
+    : scrollEl.clientHeight;
+  var cssH = Math.min(32000, Math.max(scrollEl.clientHeight, contentH, 1));
   var originX = containerEl ? containerEl.offsetLeft : 0;
 
   /* Cap canvas backing store height to 8192px to stay well inside Android Chrome limits */

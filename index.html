@@ -7,7 +7,7 @@
   <link rel="icon" href="icon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="katex/katex.min.css">
   <script defer src="katex/katex.min.js"></script>
-  <link rel="stylesheet" href="styles.css?v=6">
+  <link rel="stylesheet" href="styles.css?v=6" onerror="if(!this.dataset.retried){this.dataset.retried='1';this.href='styles.css';}">
 </head>
 <body>
   <div class="app-shell">
@@ -58,9 +58,9 @@
     <nav class="subtab-bar" id="subtab-bar" aria-label="Document tabs"></nav>
 
     <!-- Main Editor -->
-    <main class="editor-scroll" id="editor-scroll">
+    <main class="editor-scroll" id="editor-scroll" style="position:relative;">
       <div class="editor-container" id="editor-container"></div>
-      <canvas id="page-ink-canvas" class="page-ink-canvas" aria-label="Page handwriting ink layer"></canvas>
+      <canvas id="page-ink-canvas" class="page-ink-canvas" style="position:absolute;top:0;left:0;" aria-label="Page handwriting ink layer"></canvas>
     </main>
 
     <!-- Floating Ink Toolbar (shown when Ink Mode is active) -->
@@ -217,7 +217,7 @@
   <script src="js/state.js?v=5"></script>
   <script src="js/blocks.js?v=6"></script>
   <script src="js/ai.js?v=6"></script>
-  <script src="js/ink.js?v=12"></script>
+  <script src="js/ink.js?v=13"></script>
   <script src="js/ink-ai.js?v=6"></script>
   <script src="js/app.js?v=5"></script>
 </body>
