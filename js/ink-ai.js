@@ -771,6 +771,45 @@ function buildInkOcrSystemPrompt() {
   ].join('\n');
 }
 
+function parseOcrBlocksFromGemini(raw) {
+  var cleaned = String(raw || '').trim()
+    .replace(/^```(?:json)?\s*/i, '')
+    .replace(/\s*```$/, '')
+    .trim();
+  if (!cleaned) { return []; }
+
+  var candidates = [cleaned];
+  var objMatch = cleaned.match(/\{[\s\S]*\}/);
+  if (objMatch && objMatch[0] !== cleaned) { candidates.push(objMatch[0]); }
+  var arrMatch = cleaned.match(/\[[\s\S]*\]/);
+  if (arrMatch && arrMatch[0] !== cleaned) { candidates.push(arrMatch[0]); }
+
+  for (var i = 0; i < candidates.length; i++) {
+    var c = candidates[i];
+    var parsed = null;
+    try {
+      parsed = JSON.parse(repairJsonString(c));
+    } catch (e1) {
+      try {
+        parsed = JSON.parse(c);
+      } catch (e2) {}
+    }
+    if (!parsed) { continue; }
+    if (Array.isArray(parsed)) { return parsed; }
+    if (typeof parsed === 'object') {
+      if (Array.isArray(parsed.blocks)) { return parsed.blocks; }
+      if (parsed.type === 'math' || parsed.type === 'text') { return [parsed]; }
+      if (typeof parsed.tex === 'string' && parsed.tex.trim()) {
+        return [{ type: 'math', tex: parsed.tex }];
+      }
+      if (typeof parsed.text === 'string' && parsed.text.trim()) {
+        return [{ type: 'text', text: parsed.text }];
+      }
+    }
+  }
+  return [];
+}
+
 function ocrInkCluster(doc, tab, cluster) {
   if (!doc || !tab || !Array.isArray(cluster) || cluster.length === 0) {
     showStatus('No handwriting to OCR', false, 2000);
@@ -806,8 +845,7 @@ function ocrInkCluster(doc, tab, cluster) {
     1,
     { useTools: false, jsonMode: true }
   ).then(function (res) {
-    var parsed = parseJsonFromGemini(res.text);
-    var rawBlocks = (parsed && Array.isArray(parsed.blocks)) ? parsed.blocks : [];
+    var rawBlocks = parseOcrBlocksFromGemini(res.text);
     var normBlocks = normalizeBlocks(rawBlocks);
     if (normBlocks.length === 0) {
       showStatus('Could not recognize handwriting', false, 2400);

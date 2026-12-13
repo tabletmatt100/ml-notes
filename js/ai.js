@@ -843,6 +843,7 @@ function normalizeParsedAiResponse(obj) {
     else if (typeof obj.answer === 'string') { obj.action = 'answer'; }
     else if (typeof obj.response === 'string') { obj = { action: 'answer', answer: obj.response }; }
     else if (Array.isArray(obj.save_sources)) { obj.action = 'save_sources'; }
+    else if (Array.isArray(obj.blocks)) { obj.action = 'ocr'; }
   }
   if (obj.action === 'answer' && typeof obj.answer === 'string') {
     /* Guard against double-wrapped JSON inside answer */
