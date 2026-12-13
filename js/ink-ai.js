@@ -310,6 +310,104 @@ function looksLikeCircleStroke(stroke, allStrokes, tab) {
   return overlapsContent;
 }
 
+function looksLikeCheckmarkStroke(stroke, allStrokes, tab) {
+  if (!stroke || !Array.isArray(stroke.p) || stroke.p.length < 10) {
+    return false;
+  }
+  var pts = stroke.p;
+  var numPts = pts.length >> 1;
+  var bbox = getStrokeBBox(stroke);
+
+  /* Reject tiny letters like lowercase v/u/r while allowing natural hand-drawn checkmarks */
+  if (bbox.width < 18 || bbox.height < 18) { return false; }
+  if (Math.max(bbox.width, bbox.height) < 24 || bbox.width * bbox.height < 420) {
+    return false;
+  }
+  var aspect = Math.max(bbox.width, bbox.height) / Math.max(1, Math.min(bbox.width, bbox.height));
+  if (aspect > 4.5) { return false; }
+
+  /* Find the bottom-most vertex (largest y in screen coords) */
+  var vIdx = 0;
+  var maxY = -Infinity;
+  for (var i = 0; i < numPts; i++) {
+    var py = pts[i * 2 + 1];
+    if (py > maxY) {
+      maxY = py;
+      vIdx = i;
+    }
+  }
+  if (vIdx <= 0 || vIdx >= numPts - 1) { return false; }
+
+  var startX = pts[0];
+  var startY = pts[1];
+  var vx = pts[vIdx * 2];
+  var vy = pts[vIdx * 2 + 1];
+  var endX = pts[(numPts - 1) * 2];
+  var endY = pts[(numPts - 1) * 2 + 1];
+
+  /* Arm 1 (start -> vertex): goes downward (and slightly/moderately right) */
+  var dx1 = vx - startX;
+  var dy1 = vy - startY;
+  var dist1 = Math.sqrt(dx1 * dx1 + dy1 * dy1);
+
+  /* Arm 2 (vertex -> end): goes strongly up and right, ending noticeably higher than start */
+  var dx2 = endX - vx;
+  var dy2 = vy - endY; /* positive = upward */
+  var dist2 = Math.sqrt(dx2 * dx2 + dy2 * dy2);
+
+  if (dist1 < 8 || dist2 < 16) { return false; }
+  if (dist2 < dist1 * 1.15) { return false; }
+  if (dy1 < bbox.height * 0.20) { return false; }
+  if (dx1 < -bbox.width * 0.15) { return false; }
+  if (dx2 < bbox.width * 0.42) { return false; }
+  if (dy2 < bbox.height * 0.65) { return false; }
+  /* Classic checkmark asymmetry: right tip finishes higher than left start */
+  if (endY > startY - bbox.height * 0.12) { return false; }
+
+  /* Both arms should be fairly straight (not a loop, W, or scribble) */
+  var path1 = 0;
+  for (var a = 1; a <= vIdx; a++) {
+    var adx = pts[a * 2] - pts[(a - 1) * 2];
+    var ady = pts[a * 2 + 1] - pts[(a - 1) * 2 + 1];
+    path1 += Math.sqrt(adx * adx + ady * ady);
+  }
+  var path2 = 0;
+  for (var b = vIdx + 1; b < numPts; b++) {
+    var bdx = pts[b * 2] - pts[(b - 1) * 2];
+    var bdy = pts[b * 2 + 1] - pts[(b - 1) * 2 + 1];
+    path2 += Math.sqrt(bdx * bdx + bdy * bdy);
+  }
+  if (path1 > dist1 * 1.45 || path2 > dist2 * 1.45) { return false; }
+
+  /* Interior angle at vertex between (-dx1, -dy1) and (dx2, endY - vy) should be ~20-125 deg */
+  var ux = -dx1 / dist1;
+  var uy = -dy1 / dist1;
+  var wx = dx2 / dist2;
+  var wy = (endY - vy) / dist2;
+  var cosTheta = ux * wx + uy * wy;
+  if (cosTheta < -0.58 || cosTheta > 0.94) { return false; }
+
+  /* Must have nearby handwritten notes or typed content to check */
+  if (Array.isArray(allStrokes)) {
+    for (var s = 0; s < allStrokes.length; s++) {
+      var st = allStrokes[s];
+      if (!st || st === stroke || (stroke.id && st.id === stroke.id)) { continue; }
+      var sb = getStrokeBBox(st);
+      if (boxesOverlapExpanded(bbox, sb, 260, 180)) {
+        return true;
+      }
+    }
+  }
+  var blockRects = getDomBlockInkRects(tab);
+  for (var k = 0; k < blockRects.length; k++) {
+    var br = blockRects[k];
+    if (br.text && br.text.trim() && boxesOverlapExpanded(bbox, br, 80, 60)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function extractCircledDomContent(circleStroke, tab) {
   var container = document.getElementById('editor-container');
   var refCanvas = document.getElementById('page-ink-canvas');
@@ -1328,6 +1426,142 @@ function runInkAiOnCircle(doc, tab, circleStroke) {
   });
 }
 
+function buildInkCheckmarkSystemPrompt() {
+  return [
+    'You are an AI study assistant embedded in an E-ink ML learning notetaker (ml-notes).',
+    'The user drew a checkmark next to or below something they wrote (handwritten math/derivations/notes and/or typed blocks) to ask you to verify whether what they wrote down is correct.',
+    'You are given an image showing the region around the checkmark (gray document blocks with [b-xxx] IDs, any handwritten notes/equations, and the checkmark), plus the full text of the active tab.',
+    '',
+    'OUTPUT STRICT JSON ONLY (no markdown fences, no commentary outside JSON):',
+    '{',
+    '  "action": "verify",',
+    '  "verdict": "correct" | "partial" | "incorrect",',
+    '  "topic": "Short 2-8 word label of what was checked (using $...$ for math)",',
+    '  "anchorBlockId": "b-...",',
+    '  "answer": "Start directly with the verdict (**Correct.**, **Mostly right — one issue:**, or **Not quite:**). Carefully verify every equation, sign, index, constant, and conceptual claim. If correct, briefly confirm why. If there is a mistake, pinpoint the exact error and show the corrected version with $...$ / $$...$$ LaTeX. Keep it concise and easy to scan on E-ink."',
+    '}',
+    '',
+    'If the stroke does not look like a checkmark or there is nothing meaningful to verify nearby, return strictly:',
+    '{"action": "none"}',
+    '',
+    'RULES:',
+    '- Check the handwritten work and/or typed notes immediately next to or above the checkmark.',
+    '- Do NOT edit or delete the user\'s notes; only return the verification answer.',
+    '- Escape all LaTeX backslashes properly for valid JSON (e.g. "\\\\frac{1}{\\\\sqrt{d_k}}", "\\\\theta").'
+  ].join('\n');
+}
+
+function runInkAiOnCheckmark(doc, tab, checkStroke) {
+  if (!doc || !tab || !checkStroke || inkAiInFlight) { return; }
+  var apiKey = getGeminiApiKey();
+  if (!apiKey) {
+    showStatus('Set Gemini API key to check your work', false, 3200);
+    return;
+  }
+
+  var docId = doc.id;
+  var tabId = tab.id;
+  var strokes = getTabInk(tab);
+  var checkBox = getStrokeBBox(checkStroke);
+
+  /* Gather nearby handwritten strokes around the checkmark for full visual context (never deleted!) */
+  var contextCluster = [checkStroke];
+  for (var i = 0; i < strokes.length; i++) {
+    var st = strokes[i];
+    if (!st || st === checkStroke || (checkStroke.id && st.id === checkStroke.id)) { continue; }
+    var sb = getStrokeBBox(st);
+    if (boxesOverlapExpanded(checkBox, sb, 260, 180)) {
+      contextCluster.push(st);
+    }
+  }
+
+  var ctx = renderRegionContextPng(contextCluster, tab);
+  var docText = serializeTabForAi(doc, tab);
+
+  var userText = [
+    docText,
+    '',
+    '=== CHECKMARK VERIFICATION CONTEXT ===',
+    'The user just drew a checkmark near the handwritten work and/or typed blocks shown in the attached image.',
+    'Overlapping/adjacent block IDs: ' + (ctx.overlappingBlockIds.length ? ctx.overlappingBlockIds.join(', ') : '(none)'),
+    'Suggested anchorBlockId: ' + (ctx.anchorBlockId || '(none)'),
+    'Verify whether what the user wrote down is correct and respond with strict JSON.'
+  ].join('\n');
+
+  inkAiInFlight = true;
+  showStatus('Checking your work...', true);
+
+  callGeminiGenerate(
+    GEMINI_MODEL_PRIMARY,
+    apiKey,
+    buildInkCheckmarkSystemPrompt(),
+    [{
+      role: 'user',
+      parts: [
+        { inlineData: { mimeType: 'image/png', data: ctx.base64 } },
+        { text: userText }
+      ]
+    }],
+    1,
+    { useTools: false, jsonMode: true }
+  ).then(function (res) {
+    var parsed = parseJsonFromGemini(res.text);
+    if (!parsed || parsed.action !== 'verify' || !parsed.answer || !String(parsed.answer).trim()) {
+      showStatus('', false);
+      return;
+    }
+
+    var curDoc = getDocById(docId);
+    if (!curDoc) { return; }
+    var curTab = curDoc.tabs.find(function (t) { return t.id === tabId; });
+    if (!curTab) { return; }
+
+    pushUndo(curDoc, 'Check work', true);
+    /* Remove only the trigger checkmark; keep all of the user's handwritten notes and typed text untouched */
+    removeClusterFromTab(curTab, [checkStroke]);
+
+    var topic = String(parsed.topic || 'Work').trim();
+    if (topic.length > 90) { topic = topic.slice(0, 87) + '...'; }
+    var qaBlock = {
+      id: uid('b'),
+      type: 'qa',
+      turns: [{
+        q: 'Check: ' + topic,
+        a: String(parsed.answer || ''),
+        sources: []
+      }],
+      pageIdx: 0,
+      backend: 'gemini',
+      createdAt: Date.now()
+    };
+
+    var anchorId = parsed.anchorBlockId || ctx.anchorBlockId;
+    var anchorLoc = anchorId ? findBlockLoc(curTab, anchorId) : null;
+    if (anchorLoc) {
+      anchorLoc.list.splice(anchorLoc.index + 1, 0, qaBlock);
+    } else {
+      curTab.blocks.push(qaBlock);
+    }
+    if (curTab.blocks[curTab.blocks.length - 1].type !== 'text') {
+      curTab.blocks.push({ id: uid('b'), type: 'text', text: '', createdAt: Date.now() + 1 });
+    }
+
+    saveState();
+    if (curDoc.id === state.activeDocId && curTab.id === curDoc.activeTabId) {
+      renderEditor();
+      redrawPageInk();
+      updateInkUi();
+    }
+    var statusLabel = parsed.verdict === 'correct' ? 'Looks correct!' : 'Checked work';
+    showStatus(statusLabel, false, 2400);
+  }).catch(function (err) {
+    var msg = (err && err.message) ? err.message : 'Request failed';
+    showStatus('Check AI error: ' + msg, false, 4000);
+  }).then(function () {
+    inkAiInFlight = false;
+  });
+}
+
 window.onInkStrokeStarted = function () {
   if (inkAiTimer) {
     clearTimeout(inkAiTimer);
@@ -1360,6 +1594,14 @@ window.onInkStrokeCommitted = function (stroke) {
       inkAiTimer = null;
       runInkAiOnCircle(doc, tab, stroke);
     }, 1300);
+    return;
+  }
+
+  if (looksLikeCheckmarkStroke(stroke, strokes, tab)) {
+    inkAiTimer = setTimeout(function () {
+      inkAiTimer = null;
+      runInkAiOnCheckmark(doc, tab, stroke);
+    }, 1200);
   }
 };
 
