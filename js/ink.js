@@ -7,7 +7,9 @@ var inkVisible = true;
 var inkTool = 'pen'; /* 'pen' | 'eraser' */
 var inkWidth = 1.6; /* Base pen width (scales dynamically with stylus pressure) */
 var inkColor = '#111111';
-var INK_MIN_PRESSURE = 0.05; /* Ignore nib-graze contact below 5% pressure */
+var INK_MIN_PRESSURE = 0.05; /* Ignore native nib-graze contact below 5% pressure */
+var EINKBRO_PASSTHROUGH_POINTER_ID = 9001;
+window.__einkbroInkWidth = function () { return inkWidth; };
 var inkTouchGesture = null; /* { pointerId, startX, startY, lastY, moved, startTime } */
 var inkBarrelHoverTs = 0;
 
@@ -58,7 +60,8 @@ function pressureToStrokeWidth(baseWidth, pressure) {
   var p = (typeof pressure === 'number' && isFinite(pressure)) ? pressure : 0.5;
   if (p < 0) { p = 0; }
   else if (p > 1) { p = 1; }
-  return Math.max(0.45, w * (0.28 + 1.55 * Math.pow(p, 0.75)));
+  /* Calibrated so p=0.5 equals 1.0x baseWidth (matches Boox passthrough preview without snapping) */
+  return Math.max(0.45, w * (0.30 + 1.18 * Math.pow(p, 0.75)));
 }
 
 function initPageInk() {
@@ -493,7 +496,8 @@ function onInkPointerDown(e) {
   }
 
   var p0 = getPointerPressure(e);
-  if (e.pointerType === 'pen' && p0 > 0 && p0 < INK_MIN_PRESSURE) {
+  var isNativePen = e.pointerType === 'pen' && e.pointerId !== EINKBRO_PASSTHROUGH_POINTER_ID;
+  if (isNativePen && p0 > 0 && p0 < INK_MIN_PRESSURE) {
     inkCurrentStroke = null;
     inkLastPressure = p0;
     return;
@@ -595,7 +599,8 @@ function onInkPointerMove(e) {
   for (var i = 0; i < events.length; i++) {
     var ev = events[i];
     var rawP = getPointerPressure(ev);
-    if (ev.pointerType === 'pen' && rawP > 0 && rawP < INK_MIN_PRESSURE) {
+    var isNativeMovePen = ev.pointerType === 'pen' && ev.pointerId !== EINKBRO_PASSTHROUGH_POINTER_ID;
+    if (isNativeMovePen && rawP > 0 && rawP < INK_MIN_PRESSURE) {
       if (inkCurrentStroke) {
         commitCurrentInkStroke();
       }
