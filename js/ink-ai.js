@@ -4,6 +4,109 @@
 
 var inkAiTimer = null;
 var inkAiInFlight = false;
+var inkAiOverlayEl = null;
+
+function ensureInkAiOverlayEl() {
+  if (inkAiOverlayEl && inkAiOverlayEl.parentNode) {
+    return inkAiOverlayEl;
+  }
+  var scrollEl = document.getElementById('editor-scroll');
+  if (!scrollEl) { return null; }
+  var el = document.createElement('div');
+  el.id = 'ink-ai-region-overlay';
+  el.className = 'ink-ai-region-overlay';
+  el.setAttribute('aria-hidden', 'true');
+  var badge = document.createElement('span');
+  badge.className = 'ink-ai-region-badge';
+  el.appendChild(badge);
+  scrollEl.appendChild(el);
+  inkAiOverlayEl = el;
+  return el;
+}
+
+function showInkAiPreviewBox(box, label, isRunning) {
+  if (!box) { return; }
+  var el = ensureInkAiOverlayEl();
+  if (!el) { return; }
+  var ox = (typeof inkOriginX === 'number') ? inkOriginX : 0;
+  var left = Math.max(4, Math.round(box.minX + ox));
+  var top = Math.max(4, Math.round(box.minY));
+  var width = Math.max(28, Math.round(box.maxX - box.minX));
+  var height = Math.max(24, Math.round(box.maxY - box.minY));
+
+  el.style.left = left + 'px';
+  el.style.top = top + 'px';
+  el.style.width = width + 'px';
+  el.style.height = height + 'px';
+  el.classList.toggle('is-running', Boolean(isRunning));
+  el.classList.add('is-visible');
+
+  var badge = el.querySelector('.ink-ai-region-badge');
+  if (badge) {
+    badge.textContent = String(label || 'AI');
+  }
+}
+
+function hideInkAiPreviewBox() {
+  if (!inkAiOverlayEl) { return; }
+  inkAiOverlayEl.classList.remove('is-visible', 'is-running');
+}
+
+function computeRegionContextBox(cluster, tab) {
+  var clusterBox = getClusterBBox(cluster);
+  var blockRects = getDomBlockInkRects(tab);
+  var cropMinX = clusterBox.minX;
+  var cropMinY = clusterBox.minY;
+  var cropMaxX = clusterBox.maxX;
+  var cropMaxY = clusterBox.maxY;
+
+  var allTabStrokes = getTabInk(tab);
+  var clusterIdSet = {};
+  for (var ci = 0; ci < cluster.length; ci++) {
+    if (cluster[ci] && cluster[ci].id) { clusterIdSet[cluster[ci].id] = true; }
+  }
+  for (var ti = 0; ti < allTabStrokes.length; ti++) {
+    var ts = allTabStrokes[ti];
+    if (!ts || (ts.id && clusterIdSet[ts.id]) || cluster.indexOf(ts) !== -1) { continue; }
+    var tb = getStrokeBBox(ts);
+    if (boxesOverlapExpanded(clusterBox, tb, 120, 160)) {
+      if (tb.minX < cropMinX) { cropMinX = tb.minX; }
+      if (tb.minY < cropMinY) { cropMinY = tb.minY; }
+      if (tb.maxX > cropMaxX) { cropMaxX = tb.maxX; }
+      if (tb.maxY > cropMaxY) { cropMaxY = tb.maxY; }
+    }
+  }
+  for (var j = 0; j < blockRects.length; j++) {
+    var br = blockRects[j];
+    if (boxesOverlapExpanded(clusterBox, br, 36, 36)) {
+      if (br.minX < cropMinX) { cropMinX = br.minX; }
+      if (br.minY < cropMinY) { cropMinY = br.minY; }
+      if (br.maxX > cropMaxX) { cropMaxX = br.maxX; }
+      if (br.maxY > cropMaxY) { cropMaxY = br.maxY; }
+    }
+  }
+  var pad = 12;
+  return {
+    minX: cropMinX - pad,
+    minY: cropMinY - pad,
+    maxX: cropMaxX + pad,
+    maxY: cropMaxY + pad
+  };
+}
+
+function gatherCheckmarkContextCluster(strokes, checkStroke) {
+  var checkBox = getStrokeBBox(checkStroke);
+  var contextCluster = [checkStroke];
+  for (var i = 0; i < strokes.length; i++) {
+    var st = strokes[i];
+    if (!st || st === checkStroke || (checkStroke.id && st.id === checkStroke.id)) { continue; }
+    var sb = getStrokeBBox(st);
+    if (boxesOverlapExpanded(checkBox, sb, 260, 180)) {
+      contextCluster.push(st);
+    }
+  }
+  return contextCluster;
+}
 
 /* ---------- Geometry & Clustering ---------- */
 
@@ -1126,6 +1229,8 @@ function runInkQaFollowup(doc, tab, cluster, qaTarget) {
   var tabId = tab.id;
   var qaBlockId = qaTarget.blockId;
   var pngBase64 = renderStrokesOnlyPng(cluster);
+  var qBox = getClusterBBox(cluster);
+  showInkAiPreviewBox({ minX: qBox.minX - 10, minY: qBox.minY - 10, maxX: qBox.maxX + 10, maxY: qBox.maxY + 10 }, 'Follow-up...', true);
 
   inkAiInFlight = true;
   showStatus('Reading follow-up...', true);
@@ -1175,6 +1280,7 @@ function runInkQaFollowup(doc, tab, cluster, qaTarget) {
     showStatus('Ink follow-up error: ' + msg, false, 4000);
   }).then(function () {
     inkAiInFlight = false;
+    hideInkAiPreviewBox();
   });
 }
 
@@ -1213,6 +1319,7 @@ function runInkAiOnCluster(doc, tab, seedStroke) {
   ].join('\n');
 
   inkAiInFlight = true;
+  showInkAiPreviewBox({ minX: ctx.cropMinX, minY: ctx.cropMinY, maxX: ctx.cropMinX + ctx.srcW, maxY: ctx.cropMinY + ctx.srcH }, 'AI ? / !...', true);
   showStatus('Reading handwriting...', true);
 
   callGeminiGenerate(
@@ -1301,6 +1408,7 @@ function runInkAiOnCluster(doc, tab, seedStroke) {
     showStatus('Ink AI error: ' + msg, false, 4000);
   }).then(function () {
     inkAiInFlight = false;
+    hideInkAiPreviewBox();
   });
 }
 
@@ -1354,6 +1462,7 @@ function runInkAiOnCircle(doc, tab, circleStroke) {
   ].join('\n');
 
   inkAiInFlight = true;
+  showInkAiPreviewBox({ minX: ctx.cropMinX, minY: ctx.cropMinY, maxX: ctx.cropMinX + ctx.srcW, maxY: ctx.cropMinY + ctx.srcH }, 'Explaining ○...', true);
   showStatus('Explaining circled...', true);
 
   callGeminiGenerate(
@@ -1423,6 +1532,7 @@ function runInkAiOnCircle(doc, tab, circleStroke) {
     showStatus('Circle AI error: ' + msg, false, 4000);
   }).then(function () {
     inkAiInFlight = false;
+    hideInkAiPreviewBox();
   });
 }
 
@@ -1462,18 +1572,9 @@ function runInkAiOnCheckmark(doc, tab, checkStroke) {
   var docId = doc.id;
   var tabId = tab.id;
   var strokes = getTabInk(tab);
-  var checkBox = getStrokeBBox(checkStroke);
 
   /* Gather nearby handwritten strokes around the checkmark for full visual context (never deleted!) */
-  var contextCluster = [checkStroke];
-  for (var i = 0; i < strokes.length; i++) {
-    var st = strokes[i];
-    if (!st || st === checkStroke || (checkStroke.id && st.id === checkStroke.id)) { continue; }
-    var sb = getStrokeBBox(st);
-    if (boxesOverlapExpanded(checkBox, sb, 260, 180)) {
-      contextCluster.push(st);
-    }
-  }
+  var contextCluster = gatherCheckmarkContextCluster(strokes, checkStroke);
 
   var ctx = renderRegionContextPng(contextCluster, tab);
   var docText = serializeTabForAi(doc, tab);
@@ -1489,6 +1590,7 @@ function runInkAiOnCheckmark(doc, tab, checkStroke) {
   ].join('\n');
 
   inkAiInFlight = true;
+  showInkAiPreviewBox({ minX: ctx.cropMinX, minY: ctx.cropMinY, maxX: ctx.cropMinX + ctx.srcW, maxY: ctx.cropMinY + ctx.srcH }, 'Checking ✓...', true);
   showStatus('Checking your work...', true);
 
   callGeminiGenerate(
@@ -1559,6 +1661,7 @@ function runInkAiOnCheckmark(doc, tab, checkStroke) {
     showStatus('Check AI error: ' + msg, false, 4000);
   }).then(function () {
     inkAiInFlight = false;
+    hideInkAiPreviewBox();
   });
 }
 
@@ -1567,12 +1670,18 @@ window.onInkStrokeStarted = function () {
     clearTimeout(inkAiTimer);
     inkAiTimer = null;
   }
+  if (!inkAiInFlight) {
+    hideInkAiPreviewBox();
+  }
 };
 
 window.onInkStrokeCommitted = function (stroke) {
   if (inkAiTimer) {
     clearTimeout(inkAiTimer);
     inkAiTimer = null;
+  }
+  if (!inkAiInFlight) {
+    hideInkAiPreviewBox();
   }
   if (!stroke) { return; }
 
@@ -1582,6 +1691,10 @@ window.onInkStrokeCommitted = function (stroke) {
   var strokes = getTabInk(tab);
 
   if (looksLikeTrailingPunctuation(strokes, stroke)) {
+    var qCluster = findInkCluster(strokes, stroke);
+    if (qCluster.length > 0) {
+      showInkAiPreviewBox(computeRegionContextBox(qCluster, tab), 'Detected ? / !', false);
+    }
     inkAiTimer = setTimeout(function () {
       inkAiTimer = null;
       runInkAiOnCluster(doc, tab, stroke);
@@ -1590,6 +1703,7 @@ window.onInkStrokeCommitted = function (stroke) {
   }
 
   if (looksLikeCircleStroke(stroke, strokes, tab)) {
+    showInkAiPreviewBox(computeRegionContextBox([stroke], tab), 'Detected ○ Explain', false);
     inkAiTimer = setTimeout(function () {
       inkAiTimer = null;
       runInkAiOnCircle(doc, tab, stroke);
@@ -1598,6 +1712,8 @@ window.onInkStrokeCommitted = function (stroke) {
   }
 
   if (looksLikeCheckmarkStroke(stroke, strokes, tab)) {
+    var chkCluster = gatherCheckmarkContextCluster(strokes, stroke);
+    showInkAiPreviewBox(computeRegionContextBox(chkCluster, tab), 'Detected ✓ Check', false);
     inkAiTimer = setTimeout(function () {
       inkAiTimer = null;
       runInkAiOnCheckmark(doc, tab, stroke);
@@ -1852,6 +1968,12 @@ function ocrInkCluster(doc, tab, cluster) {
   var pngBase64 = renderStrokesOnlyPng(cluster);
 
   inkAiInFlight = true;
+  showInkAiPreviewBox({
+    minX: clusterBox.minX - 12,
+    minY: clusterBox.minY - 12,
+    maxX: clusterBox.maxX + 12,
+    maxY: clusterBox.maxY + 12
+  }, inlineTarget ? 'OCR (inline)...' : 'OCR...', true);
   showStatus('OCR handwriting...', true);
 
   callGeminiGenerate(
@@ -1935,6 +2057,7 @@ function ocrInkCluster(doc, tab, cluster) {
     showStatus('OCR error: ' + msg, false, 4000);
   }).then(function () {
     inkAiInFlight = false;
+    hideInkAiPreviewBox();
   });
 }
 
