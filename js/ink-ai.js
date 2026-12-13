@@ -406,6 +406,26 @@ function renderRegionContextPng(cluster, tab) {
   var cropMaxX = clusterBox.maxX;
   var cropMaxY = clusterBox.maxY;
 
+  /* Include nearby non-cluster ink strokes as visual context (never deleted unless in cluster + eraseBoxes) */
+  var allTabStrokes = getTabInk(tab);
+  var clusterIdSet = {};
+  for (var ci = 0; ci < cluster.length; ci++) {
+    if (cluster[ci] && cluster[ci].id) { clusterIdSet[cluster[ci].id] = true; }
+  }
+  var contextStrokes = [];
+  for (var ti = 0; ti < allTabStrokes.length; ti++) {
+    var ts = allTabStrokes[ti];
+    if (!ts || (ts.id && clusterIdSet[ts.id]) || cluster.indexOf(ts) !== -1) { continue; }
+    var tb = getStrokeBBox(ts);
+    if (boxesOverlapExpanded(clusterBox, tb, 120, 160)) {
+      contextStrokes.push(ts);
+      if (tb.minX < cropMinX) { cropMinX = tb.minX; }
+      if (tb.minY < cropMinY) { cropMinY = tb.minY; }
+      if (tb.maxX > cropMaxX) { cropMaxX = tb.maxX; }
+      if (tb.maxY > cropMaxY) { cropMaxY = tb.maxY; }
+    }
+  }
+
   for (var j = 0; j < overlapping.length; j++) {
     var ob = overlapping[j];
     if (ob.minX < cropMinX) { cropMinX = ob.minX; }
@@ -463,7 +483,10 @@ function renderRegionContextPng(cluster, tab) {
     drawWrappedText(ctx, b.text, rx + 6, ry + 16, Math.max(20, rw - 12), Math.max(14, rh - 18), 15);
   }
 
-  /* Draw handwritten ink strokes on top in bold #000 */
+  /* Draw nearby context ink strokes first, then active cluster strokes on top in bold #000 */
+  for (var cs = 0; cs < contextStrokes.length; cs++) {
+    drawStrokeToOffscreenCtx(ctx, contextStrokes[cs], cropMinX, cropMinY, 2.0, '#111111');
+  }
   for (var s = 0; s < cluster.length; s++) {
     drawStrokeToOffscreenCtx(ctx, cluster[s], cropMinX, cropMinY, 2.2, '#000000');
   }
@@ -471,7 +494,11 @@ function renderRegionContextPng(cluster, tab) {
   return {
     base64: canvas.toDataURL('image/png').replace(/^data:image\/png;base64,/, ''),
     overlappingBlockIds: overlapping.map(function (b) { return b.id; }),
-    anchorBlockId: anchorBlockId
+    anchorBlockId: anchorBlockId,
+    cropMinX: cropMinX,
+    cropMinY: cropMinY,
+    srcW: srcW,
+    srcH: srcH
   };
 }
 
@@ -490,6 +517,157 @@ function removeClusterFromTab(tab, cluster) {
   tab.ink = tab.ink.filter(function (st) {
     return !(st && st.id && idSet[st.id]) && cluster.indexOf(st) === -1;
   });
+}
+
+function selectTightRecentBurst(cluster, seedStroke) {
+  if (!Array.isArray(cluster) || cluster.length === 0) { return []; }
+  if (!seedStroke) { return cluster.slice(); }
+  var tight = findInkCluster(cluster, seedStroke, 32, 16);
+  if (tight.length === 0) { return [seedStroke]; }
+  /* Walk backwards in time from seedStroke to keep only the recent writing burst */
+  var sorted = tight.slice().sort(function (a, b) {
+    return (a.ts || 0) - (b.ts || 0);
+  });
+  var seedIdx = sorted.indexOf(seedStroke);
+  if (seedIdx === -1) { seedIdx = sorted.length - 1; }
+  var startIdx = seedIdx;
+  while (startIdx > 0) {
+    var prevTs = sorted[startIdx - 1].ts || 0;
+    var curTs = sorted[startIdx].ts || 0;
+    if (prevTs && curTs && (curTs - prevTs) > 3000) {
+      break;
+    }
+    startIdx--;
+  }
+  return sorted.slice(startIdx);
+}
+
+function selectStrokesToErase(cluster, eraseBoxes, ctx, seedStroke) {
+  if (!Array.isArray(cluster) || cluster.length === 0) { return []; }
+  if (Array.isArray(eraseBoxes) && eraseBoxes.length > 0 && ctx && ctx.srcW > 0 && ctx.srcH > 0) {
+    var docBoxes = [];
+    for (var b = 0; b < eraseBoxes.length; b++) {
+      var box = eraseBoxes[b];
+      if (!Array.isArray(box) || box.length < 4) { continue; }
+      var yMin = Number(box[0]);
+      var xMin = Number(box[1]);
+      var yMax = Number(box[2]);
+      var xMax = Number(box[3]);
+      if (!isFinite(yMin) || !isFinite(xMin) || !isFinite(yMax) || !isFinite(xMax)) { continue; }
+      if (yMax <= yMin || xMax <= xMin) { continue; }
+      docBoxes.push({
+        minX: ctx.cropMinX + (xMin / 1000) * ctx.srcW - 6,
+        maxX: ctx.cropMinX + (xMax / 1000) * ctx.srcW + 6,
+        minY: ctx.cropMinY + (yMin / 1000) * ctx.srcH - 6,
+        maxY: ctx.cropMinY + (yMax / 1000) * ctx.srcH + 6
+      });
+    }
+
+    if (docBoxes.length > 0) {
+      var selected = [];
+      var selectedSet = {};
+
+      function pointInAnyBox(x, y) {
+        for (var k = 0; k < docBoxes.length; k++) {
+          var db = docBoxes[k];
+          if (x >= db.minX && x <= db.maxX && y >= db.minY && y <= db.maxY) {
+            return true;
+          }
+        }
+        return false;
+      }
+
+      for (var i = 0; i < cluster.length; i++) {
+        var st = cluster[i];
+        if (!st) { continue; }
+        if (st === seedStroke || (seedStroke && st.id && st.id === seedStroke.id)) {
+          selected.push(st);
+          selectedSet[i] = true;
+          continue;
+        }
+        var pts = Array.isArray(st.p) ? st.p : [];
+        if (pts.length < 2) { continue; }
+        var totalPts = pts.length >> 1;
+        var insidePts = 0;
+        for (var p = 0; p < pts.length; p += 2) {
+          if (pointInAnyBox(pts[p], pts[p + 1])) { insidePts++; }
+        }
+        var ratio = insidePts / totalPts;
+        var sb = getStrokeBBox(st);
+        var centerIn = pointInAnyBox(sb.cx, sb.cy);
+        if (ratio >= 0.55 || (centerIn && ratio >= 0.35)) {
+          selected.push(st);
+          selectedSet[i] = true;
+        }
+      }
+
+      /* Include tiny stray dots/crossbars (e.g. i-dot, t-bar, ?-stem) immediately adjacent in space & time */
+      var selBoxes = selected.map(getStrokeBBox);
+      for (var j = 0; j < cluster.length; j++) {
+        if (selectedSet[j]) { continue; }
+        var cand = cluster[j];
+        var cb = getStrokeBBox(cand);
+        if (cb.width > 26 || cb.height > 26) { continue; }
+        for (var m = 0; m < selected.length; m++) {
+          var dt = (cand.ts && selected[m].ts) ? Math.abs(cand.ts - selected[m].ts) : 0;
+          if (dt <= 1500 && boxesOverlapExpanded(cb, selBoxes[m], 10, 10)) {
+            selected.push(cand);
+            selectedSet[j] = true;
+            break;
+          }
+        }
+      }
+
+      if (selected.length > 0) {
+        return selected;
+      }
+    }
+  }
+  return selectTightRecentBurst(cluster, seedStroke);
+}
+
+function findOverlappingQaInput(cluster) {
+  if (!Array.isArray(cluster) || cluster.length === 0) { return null; }
+  var container = document.getElementById('editor-container');
+  if (!container) { return null; }
+  var refCanvas = document.getElementById('page-ink-canvas');
+  var baseLeft = refCanvas
+    ? (refCanvas.getBoundingClientRect().left + (typeof inkOriginX === 'number' ? inkOriginX : 0))
+    : container.getBoundingClientRect().left;
+  var baseTop = refCanvas
+    ? refCanvas.getBoundingClientRect().top
+    : container.getBoundingClientRect().top;
+
+  var clusterBox = getClusterBBox(cluster);
+  var qaEls = container.querySelectorAll('.block-qa[data-block-id]');
+  var best = null;
+  var bestDist = Infinity;
+
+  for (var i = 0; i < qaEls.length; i++) {
+    var qaEl = qaEls[i];
+    var formEl = qaEl.querySelector('.gemini-ask-form') || qaEl.querySelector('.inline-qa-input');
+    if (!formEl) { continue; }
+    var r = formEl.getBoundingClientRect();
+    if (r.width <= 0 || r.height <= 0) { continue; }
+    var rect = {
+      minX: r.left - baseLeft,
+      minY: r.top - baseTop,
+      maxX: r.right - baseLeft,
+      maxY: r.bottom - baseTop,
+      cy: (r.top + r.bottom) * 0.5 - baseTop
+    };
+    if (boxesOverlapExpanded(clusterBox, rect, 14, 18)) {
+      var dy = Math.abs(clusterBox.cy - rect.cy);
+      if (dy < bestDist) {
+        bestDist = dy;
+        best = {
+          blockId: qaEl.getAttribute('data-block-id'),
+          qaEl: qaEl
+        };
+      }
+    }
+  }
+  return best;
 }
 
 function findInsertionIndexForY(tab, targetY) {
@@ -581,6 +759,7 @@ function buildInkAiSystemPrompt() {
     '  "action": "answer",',
     '  "question": "Transcribed handwritten question using $...$ for inline LaTeX",',
     '  "anchorBlockId": "b-...",',
+    '  "eraseBoxes": [[ymin, xmin, ymax, xmax]],',
     '  "answer": "Concise, direct plain-English answer with $...$ / $$...$$ LaTeX. Easy to scan on E-ink."',
     '}',
     '',
@@ -588,6 +767,7 @@ function buildInkAiSystemPrompt() {
     '{',
     '  "action": "edit",',
     '  "summary": "Short 3-6 word summary of edit",',
+    '  "eraseBoxes": [[ymin, xmin, ymax, xmax]],',
     '  "ops": [ ... ]',
     '}',
     '',
@@ -608,14 +788,102 @@ function buildInkAiSystemPrompt() {
     '- {"type": "code", "lang": "python", "code": "..."}',
     '',
     'RULES:',
+    '- eraseBoxes MUST use normalized 0-1000 image coordinates [ymin, xmin, ymax, xmax] tightly bounding ONLY the handwritten question/command text itself (e.g., "is this right?", "why?", "explain?", "insert an example!").',
+    '- CRITICAL: NEVER include the user\'s handwritten notes, math derivations, equations, or diagrams that they are asking about in eraseBoxes! For example, if the user wrote an equation/work and then wrote "is this right?" next to or below it, eraseBoxes MUST ONLY wrap "is this right?" so their handwritten work stays untouched on the page.',
     '- Pay close attention to circles, underlines, or arrows pointing to specific [b-xxx] blocks. When no circle/arrow is drawn (e.g. "insert an example!" written in blank space or under a section), use the surrounding page context and insert_after the Suggested anchorBlockId (right where the user wrote).',
     '- Escape all LaTeX backslashes properly for valid JSON (e.g. "\\\\frac{1}{\\\\sqrt{d_k}}", "\\\\theta").'
   ].join('\n');
 }
 
+function buildInkFollowupSystemPrompt() {
+  return [
+    'You are a handwriting transcriber for a follow-up question written over an Ask Gemini input box.',
+    'If the handwritten ink clearly ends with "?" or "!", transcribe it cleanly using $...$ for any inline LaTeX math.',
+    'If it does NOT end with "?" or "!", return strictly: {"action": "none"}',
+    '',
+    'OUTPUT STRICT JSON ONLY (no markdown fences, no commentary):',
+    '{"action": "followup", "text": "Transcribed question/command here"}',
+    'OR',
+    '{"action": "none"}'
+  ].join('\n');
+}
+
+function runInkQaFollowup(doc, tab, cluster, qaTarget) {
+  if (!doc || !tab || !Array.isArray(cluster) || cluster.length === 0 || !qaTarget || inkAiInFlight) { return; }
+  var apiKey = getGeminiApiKey();
+  if (!apiKey) {
+    showStatus('Set Gemini API key to send handwritten follow-up', false, 3200);
+    return;
+  }
+
+  var docId = doc.id;
+  var tabId = tab.id;
+  var qaBlockId = qaTarget.blockId;
+  var pngBase64 = renderStrokesOnlyPng(cluster);
+
+  inkAiInFlight = true;
+  showStatus('Reading follow-up...', true);
+
+  callGeminiGenerate(
+    GEMINI_MODEL_PRIMARY,
+    apiKey,
+    buildInkFollowupSystemPrompt(),
+    [{
+      role: 'user',
+      parts: [
+        { inlineData: { mimeType: 'image/png', data: pngBase64 } },
+        { text: 'Transcribe this handwritten follow-up question/command into strict JSON.' }
+      ]
+    }],
+    1,
+    { useTools: false, jsonMode: true }
+  ).then(function (res) {
+    var parsed = parseJsonFromGemini(res.text);
+    if (!parsed || parsed.action !== 'followup' || !parsed.text || !String(parsed.text).trim()) {
+      showStatus('', false);
+      return;
+    }
+
+    var curDoc = getDocById(docId);
+    if (!curDoc) { return; }
+    var curTab = curDoc.tabs.find(function (t) { return t.id === tabId; });
+    if (!curTab) { return; }
+
+    var qText = String(parsed.text).trim();
+    pushUndo(curDoc, 'Handwritten follow-up', false);
+    removeClusterFromTab(curTab, cluster);
+    saveState();
+    if (curDoc.id === state.activeDocId && curTab.id === curDoc.activeTabId) {
+      redrawPageInk();
+      updateInkUi();
+      var liveQaEl = document.querySelector('#editor-container .block-qa[data-block-id="' + qaBlockId + '"]');
+      if (liveQaEl && typeof liveQaEl._submitQaFollowup === 'function') {
+        liveQaEl._submitQaFollowup(qText);
+        showStatus('Sent follow-up', false, 1800);
+        return;
+      }
+    }
+    showStatus('', false);
+  }).catch(function (err) {
+    var msg = (err && err.message) ? err.message : 'Request failed';
+    showStatus('Ink follow-up error: ' + msg, false, 4000);
+  }).then(function () {
+    inkAiInFlight = false;
+  });
+}
+
 function runInkAiOnCluster(doc, tab, seedStroke) {
   if (!doc || !tab || !seedStroke || inkAiInFlight) { return; }
   var strokes = getTabInk(tab);
+
+  /* If the user wrote a question/command over an inline Ask Gemini input, send it as a follow-up in that convo */
+  var tightCluster = findInkCluster(strokes, seedStroke, 42, 24);
+  var qaTarget = findOverlappingQaInput(tightCluster);
+  if (qaTarget) {
+    runInkQaFollowup(doc, tab, tightCluster, qaTarget);
+    return;
+  }
+
   var cluster = findInkCluster(strokes, seedStroke);
   if (cluster.length === 0) { return; }
 
@@ -668,7 +936,8 @@ function runInkAiOnCluster(doc, tab, seedStroke) {
 
     if (parsed.action === 'answer') {
       pushUndo(curDoc, 'Handwritten question', true);
-      removeClusterFromTab(curTab, cluster);
+      var toEraseAnswer = selectStrokesToErase(cluster, parsed.eraseBoxes, ctx, seedStroke);
+      removeClusterFromTab(curTab, toEraseAnswer);
 
       var qaBlock = {
         id: uid('b'),
@@ -706,7 +975,8 @@ function runInkAiOnCluster(doc, tab, seedStroke) {
 
     if (parsed.action === 'edit' && Array.isArray(parsed.ops) && parsed.ops.length > 0) {
       pushUndo(curDoc, 'Ink AI: ' + (parsed.summary || 'Edit'), true);
-      removeClusterFromTab(curTab, cluster);
+      var toEraseEdit = selectStrokesToErase(cluster, parsed.eraseBoxes, ctx, seedStroke);
+      removeClusterFromTab(curTab, toEraseEdit);
       applyInkAiEditOps(curTab, parsed.ops);
 
       saveState();

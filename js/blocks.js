@@ -639,7 +639,12 @@ function buildDetailsBlock(block, idx, tab) {
       loc.list.push({ id: uid('b'), type: 'text', text: '', createdAt: Date.now() });
     }
     saveState();
-    renderEditor({ blockId: loc.list[Math.max(0, loc.index - 1)].id, caret: 'end' });
+    if (typeof inkModeActive !== 'undefined' && inkModeActive) {
+      renderEditor();
+      if (typeof scheduleInkRedraw === 'function') { scheduleInkRedraw(); }
+    } else {
+      renderEditor({ blockId: loc.list[Math.max(0, loc.index - 1)].id, caret: 'end' });
+    }
   });
 
   ctrls.appendChild(renBtn);
@@ -965,7 +970,12 @@ function buildGraphBlock(block, idx, tab) {
       loc.list.push({ id: uid('b'), type: 'text', text: '', createdAt: Date.now() });
     }
     saveState();
-    renderEditor({ blockId: loc.list[Math.max(0, loc.index - 1)].id, caret: 'end' });
+    if (typeof inkModeActive !== 'undefined' && inkModeActive) {
+      renderEditor();
+      if (typeof scheduleInkRedraw === 'function') { scheduleInkRedraw(); }
+    } else {
+      renderEditor({ blockId: loc.list[Math.max(0, loc.index - 1)].id, caret: 'end' });
+    }
   });
   ctrls.appendChild(delBtn);
   wrap.appendChild(ctrls);
@@ -1104,7 +1114,12 @@ function buildHtmlBlock(block, idx, tab) {
       loc.list.push({ id: uid('b'), type: 'text', text: '', createdAt: Date.now() });
     }
     saveState();
-    renderEditor({ blockId: loc.list[Math.max(0, loc.index - 1)].id, caret: 'end' });
+    if (typeof inkModeActive !== 'undefined' && inkModeActive) {
+      renderEditor();
+      if (typeof scheduleInkRedraw === 'function') { scheduleInkRedraw(); }
+    } else {
+      renderEditor({ blockId: loc.list[Math.max(0, loc.index - 1)].id, caret: 'end' });
+    }
   });
   ctrls.appendChild(delBtn);
   wrap.appendChild(ctrls);
@@ -1394,7 +1409,12 @@ function buildQaBlock(block, idx, tab) {
       loc.list.push({ id: uid('b'), type: 'text', text: '', createdAt: Date.now() });
     }
     saveState();
-    renderEditor({ blockId: loc.list[Math.max(0, loc.index - 1)].id, caret: 'end' });
+    if (typeof inkModeActive !== 'undefined' && inkModeActive) {
+      renderEditor();
+      if (typeof scheduleInkRedraw === 'function') { scheduleInkRedraw(); }
+    } else {
+      renderEditor({ blockId: loc.list[Math.max(0, loc.index - 1)].id, caret: 'end' });
+    }
   }
 
   function renderQaTurn() {
@@ -1516,13 +1536,18 @@ function buildQaBlock(block, idx, tab) {
     var q = overrideItem ? String(overrideItem.q || '').trim() : inp.value.trim();
     if (!q) { return; }
     var useAgy = overrideItem ? (overrideItem.backend === 'agy') : (block.backend === 'agy');
+    var fromInk = Boolean(overrideItem && overrideItem.fromInk);
     if (isBusy) {
-      if (!overrideItem) {
+      if (!overrideItem || fromInk) {
         queuedPrompts.push({ q: q, backend: useAgy ? 'agy' : 'gemini' });
-        inp.value = '';
-        resizeQaInput();
+        if (!overrideItem) {
+          inp.value = '';
+          resizeQaInput();
+        }
         renderQaQueue();
-        inp.focus();
+        if (!(typeof inkModeActive !== 'undefined' && inkModeActive)) {
+          inp.focus();
+        }
       }
       return;
     }
@@ -1566,11 +1591,17 @@ function buildQaBlock(block, idx, tab) {
         var nextItem = queuedPrompts.shift();
         renderQaQueue();
         submitQaPrompt(nextItem);
-      } else {
+      } else if (!(typeof inkModeActive !== 'undefined' && inkModeActive)) {
         inp.focus();
       }
     });
   }
+
+  wrap._submitQaFollowup = function (qText) {
+    var qClean = String(qText || '').trim();
+    if (!qClean) { return; }
+    submitQaPrompt({ q: qClean, backend: block.backend, fromInk: true });
+  };
 
   form.addEventListener('submit', function (e) {
     e.preventDefault();

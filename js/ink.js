@@ -412,6 +412,27 @@ function getInkDocPoint(e) {
   };
 }
 
+function findInteractiveButtonUnderInkPointer(clientX, clientY) {
+  var selector = '.qa-close, .gemini-close-btn, .qa-prev, .qa-next, .qa-popout, .qa-backend';
+  if (typeof document.elementsFromPoint === 'function') {
+    var els = document.elementsFromPoint(clientX, clientY);
+    for (var i = 0; i < els.length; i++) {
+      var el = els[i];
+      if (!el || el === inkCanvasEl) { continue; }
+      var btn = el.closest ? el.closest(selector) : null;
+      if (btn && !btn.disabled) { return btn; }
+    }
+    return null;
+  }
+  if (!inkCanvasEl) { return null; }
+  var prevPe = inkCanvasEl.style.pointerEvents;
+  inkCanvasEl.style.pointerEvents = 'none';
+  var under = document.elementFromPoint(clientX, clientY);
+  inkCanvasEl.style.pointerEvents = prevPe;
+  var found = (under && under.closest) ? under.closest(selector) : null;
+  return (found && !found.disabled) ? found : null;
+}
+
 function onInkPointerDown(e) {
   if (!inkModeActive) { return; }
   /* Ignore palms/simultaneous touch; finger tap exits ink mode, finger drag scrolls */
@@ -433,6 +454,17 @@ function onInkPointerDown(e) {
   /* If a stylus touches down while a finger/palm touch was tracked, cancel the touch gesture */
   if (isStylusPointer(e)) {
     inkTouchGesture = null;
+  }
+  /* Allow tapping Gemini/QA window controls (close x, prev/next, popout, backend) with stylus even in writing mode */
+  var recentBarrelHoverCheck = isStylusPointer(e) && (Date.now() - inkBarrelHoverTs < 250);
+  if (inkTool !== 'eraser' && !isHardwareEraser(e) && !recentBarrelHoverCheck) {
+    var hitBtn = findInteractiveButtonUnderInkPointer(e.clientX, e.clientY);
+    if (hitBtn) {
+      e.preventDefault();
+      e.stopPropagation();
+      hitBtn.click();
+      return;
+    }
   }
   /* If a previous stroke somehow missed pointerup, commit it cleanly instead of locking up */
   if (inkDrawing) {
