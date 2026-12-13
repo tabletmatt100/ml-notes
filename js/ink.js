@@ -24,6 +24,9 @@ var inkDrawing = false;
 var inkActivePointerId = null;
 var inkErasingGesture = false;
 var inkErasePushedUndo = false;
+var inkEraseHitInk = false;
+var inkErasePendingBlocks = {};
+var inkEraseWrappedBlocks = [];
 var inkCurrentStroke = null; /* { id, w, c, p: [...], pr?: [...] } */
 var inkLastMidX = 0;
 var inkLastMidY = 0;
@@ -489,10 +492,20 @@ function onInkPointerDown(e) {
   var recentBarrelHover = isStylusPointer(e) && (Date.now() - inkBarrelHoverTs < 250);
   inkErasingGesture = (inkTool === 'eraser' || isHardwareEraser(e) || recentBarrelHover);
   inkErasePushedUndo = false;
+  inkEraseHitInk = false;
+  inkErasePendingBlocks = {};
+  inkEraseWrappedBlocks = [];
 
   if (inkErasingGesture) {
-    eraseStrokesNear(pt.x, pt.y);
+    if (typeof window.onInkStrokeStarted === 'function') {
+      window.onInkStrokeStarted();
+    }
+    handleInkErasePoint(pt.x, pt.y, e.clientX, e.clientY);
     return;
+  }
+
+  if (typeof window.onInkStrokeStarted === 'function') {
+    window.onInkStrokeStarted();
   }
 
   var p0 = getPointerPressure(e);
@@ -591,7 +604,7 @@ function onInkPointerMove(e) {
   if (inkErasingGesture) {
     for (var k = 0; k < events.length; k++) {
       var ep = getInkDocPoint(events[k]);
-      eraseStrokesNear(ep.x, ep.y);
+      handleInkErasePoint(ep.x, ep.y, events[k].clientX, events[k].clientY);
     }
     return;
   }
@@ -683,12 +696,14 @@ function finishActiveInkGesture() {
 
   if (inkErasingGesture) {
     inkErasingGesture = false;
-    if (inkErasePushedUndo) {
+    var erasedTyped = commitPendingTypedErases();
+    if (inkErasePushedUndo || erasedTyped) {
       saveState();
       updateUndoButton();
       updateInkUi();
     }
     inkErasePushedUndo = false;
+    inkEraseHitInk = false;
     return;
   }
 
@@ -754,7 +769,7 @@ function strokeHitByPoint(stroke, x, y, radius) {
 function eraseStrokesNear(x, y) {
   var doc = getActiveDoc();
   var tab = getActiveTab(doc);
-  if (!Array.isArray(tab.ink) || tab.ink.length === 0) { return; }
+  if (!Array.isArray(tab.ink) || tab.ink.length === 0) { return false; }
 
   var hitIdx = [];
   for (var i = 0; i < tab.ink.length; i++) {
@@ -762,7 +777,7 @@ function eraseStrokesNear(x, y) {
       hitIdx.push(i);
     }
   }
-  if (hitIdx.length === 0) { return; }
+  if (hitIdx.length === 0) { return false; }
 
   if (!inkErasePushedUndo) {
     pushUndo(doc, 'Erase ink', false);
@@ -772,6 +787,366 @@ function eraseStrokesNear(x, y) {
     tab.ink.splice(hitIdx[j], 1);
   }
   redrawPageInk();
+  return true;
+}
+
+function handleInkErasePoint(docX, docY, clientX, clientY) {
+  if (eraseStrokesNear(docX, docY)) {
+    inkEraseHitInk = true;
+    return;
+  }
+  if (!inkEraseHitInk && typeof clientX === 'number' && typeof clientY === 'number') {
+    markTypedContentNear(clientX, clientY);
+  }
+}
+
+function getElementsUnderInkPoint(clientX, clientY) {
+  if (typeof document.elementsFromPoint === 'function') {
+    return document.elementsFromPoint(clientX, clientY);
+  }
+  if (!inkCanvasEl) { return []; }
+  var prevPe = inkCanvasEl.style.pointerEvents;
+  inkCanvasEl.style.pointerEvents = 'none';
+  var under = document.elementFromPoint(clientX, clientY);
+  inkCanvasEl.style.pointerEvents = prevPe;
+  return under ? [under] : [];
+}
+
+function wrapBlockWordsForErase(blockEl) {
+  if (!blockEl || blockEl.dataset.inkEraseWrapped === '1') { return; }
+  var view = blockEl.querySelector('.block-view');
+  if (!view) { return; }
+  blockEl.dataset.inkEraseWrapped = '1';
+  inkEraseWrappedBlocks.push(blockEl);
+
+  var wordIdx = 0;
+  var mathIdx = 0;
+
+  function walk(node) {
+    if (!node) { return; }
+    if (node.nodeType === 1) {
+      if (node.classList.contains('list-marker')) { return; }
+      if (node.classList.contains('katex-display') || node.classList.contains('katex')) {
+        node.setAttribute('data-ink-math-idx', String(mathIdx++));
+        return;
+      }
+      var kids = Array.prototype.slice.call(node.childNodes);
+      for (var i = 0; i < kids.length; i++) {
+        walk(kids[i]);
+      }
+      return;
+    }
+    if (node.nodeType === 3) {
+      var text = node.nodeValue || '';
+      if (!/\S/.test(text)) { return; }
+      var frag = document.createDocumentFragment();
+      var re = /(\S+|\s+)/g;
+      var m;
+      while ((m = re.exec(text)) !== null) {
+        if (/\S/.test(m[0])) {
+          var span = document.createElement('span');
+          span.className = 'ink-erasable-word';
+          span.setAttribute('data-ink-word-idx', String(wordIdx++));
+          span.textContent = m[0];
+          frag.appendChild(span);
+        } else {
+          frag.appendChild(document.createTextNode(m[0]));
+        }
+      }
+      if (node.parentNode) {
+        node.parentNode.replaceChild(frag, node);
+      }
+    }
+  }
+
+  walk(view);
+}
+
+function unwrapBlockWordsForErase() {
+  for (var i = 0; i < inkEraseWrappedBlocks.length; i++) {
+    var blockEl = inkEraseWrappedBlocks[i];
+    if (!blockEl) { continue; }
+    delete blockEl.dataset.inkEraseWrapped;
+    var spans = blockEl.querySelectorAll('span.ink-erasable-word');
+    for (var j = 0; j < spans.length; j++) {
+      var sp = spans[j];
+      if (sp.parentNode) {
+        sp.parentNode.replaceChild(document.createTextNode(sp.textContent || ''), sp);
+      }
+    }
+    var view = blockEl.querySelector('.block-view');
+    if (view && view.normalize) { view.normalize(); }
+    var marked = blockEl.querySelectorAll('.ink-erase-pending');
+    for (var k = 0; k < marked.length; k++) {
+      marked[k].classList.remove('ink-erase-pending');
+    }
+    blockEl.classList.remove('ink-erase-pending');
+  }
+  var keys = Object.keys(inkErasePendingBlocks);
+  for (var m = 0; m < keys.length; m++) {
+    var entry = inkErasePendingBlocks[keys[m]];
+    if (entry && entry.el) {
+      entry.el.classList.remove('ink-erase-pending');
+    }
+  }
+  inkEraseWrappedBlocks = [];
+}
+
+function pointNearRect(px, py, rect, pad) {
+  return px >= rect.left - pad && px <= rect.right + pad &&
+    py >= rect.top - pad && py <= rect.bottom + pad;
+}
+
+function markTypedContentNear(clientX, clientY) {
+  var container = document.getElementById('editor-container');
+  if (!container) { return; }
+  var doc = getActiveDoc();
+  var tab = getActiveTab(doc);
+  if (!tab) { return; }
+
+  var els = getElementsUnderInkPoint(clientX, clientY);
+  var blockEl = null;
+  var hitEl = null;
+  for (var i = 0; i < els.length; i++) {
+    var el = els[i];
+    if (!el || el === inkCanvasEl) { continue; }
+    if (!container.contains(el)) { continue; }
+    var closestBlock = el.closest ? el.closest('[data-block-id]') : null;
+    if (closestBlock && container.contains(closestBlock)) {
+      blockEl = closestBlock;
+      hitEl = el;
+      break;
+    }
+  }
+  if (!blockEl) { return; }
+
+  var blockId = blockEl.getAttribute('data-block-id');
+  if (!blockId) { return; }
+  var loc = findBlockLoc(tab, blockId);
+  if (!loc || !loc.block) { return; }
+  var block = loc.block;
+
+  if (block.type === 'text') {
+    if (block.pendingAi || !block.text || !block.text.trim()) { return; }
+    var info = classifyTextBlock(block.text);
+    if (info.kind === 'hr') {
+      blockEl.classList.add('ink-erase-pending');
+      inkErasePendingBlocks[blockId] = { type: 'block', el: blockEl };
+      return;
+    }
+
+    wrapBlockWordsForErase(blockEl);
+    var view = blockEl.querySelector('.block-view');
+    if (!view) { return; }
+
+    var entry = inkErasePendingBlocks[blockId];
+    if (!entry || entry.type !== 'text') {
+      entry = { type: 'text', words: {}, maths: {}, el: blockEl };
+    }
+    var hitAny = false;
+    var pad = 7;
+
+    var wordEls = view.querySelectorAll('.ink-erasable-word');
+    for (var w = 0; w < wordEls.length; w++) {
+      var we = wordEls[w];
+      if (we.classList.contains('ink-erase-pending')) { continue; }
+      var wr = we.getBoundingClientRect();
+      if (wr.width <= 0 && wr.height <= 0) { continue; }
+      if (pointNearRect(clientX, clientY, wr, pad)) {
+        we.classList.add('ink-erase-pending');
+        entry.words[we.getAttribute('data-ink-word-idx')] = true;
+        hitAny = true;
+      }
+    }
+
+    var mathEls = view.querySelectorAll('[data-ink-math-idx]');
+    for (var mi = 0; mi < mathEls.length; mi++) {
+      var me = mathEls[mi];
+      if (me.classList.contains('ink-erase-pending')) { continue; }
+      var mr = me.getBoundingClientRect();
+      if (mr.width <= 0 && mr.height <= 0) { continue; }
+      if (pointNearRect(clientX, clientY, mr, pad)) {
+        me.classList.add('ink-erase-pending');
+        entry.maths[me.getAttribute('data-ink-math-idx')] = true;
+        hitAny = true;
+      }
+    }
+
+    if (hitAny) {
+      inkErasePendingBlocks[blockId] = entry;
+    }
+    return;
+  }
+
+  /* Container blocks: only erase whole container when erasing its header/summary bar */
+  if (block.type === 'details') {
+    var inSummary = hitEl && hitEl.closest && hitEl.closest('summary');
+    if (!inSummary) { return; }
+  } else if (block.type === 'tabs') {
+    var inTabsHeader = hitEl && hitEl.closest && hitEl.closest('.inline-tabs-header');
+    if (!inTabsHeader) { return; }
+  }
+
+  blockEl.classList.add('ink-erase-pending');
+  inkErasePendingBlocks[blockId] = { type: 'block', el: blockEl };
+}
+
+function splitTextBlockPrefix(rawText) {
+  var t = String(rawText || '');
+  var m = t.match(/^(###\s+|##\s+|#\s+|>\s?|\d+\.\s+|[-*]\s+)/);
+  if (m) {
+    return { prefix: m[1], body: t.slice(m[1].length) };
+  }
+  return { prefix: '', body: t };
+}
+
+function removeWordsAndMathFromText(rawText, erasedWords, erasedMaths) {
+  var parts = splitTextBlockPrefix(rawText);
+  var body = parts.body;
+  var wordIdx = 0;
+  var mathIdx = 0;
+
+  var tokenRe = /(\$\$[\s\S]+?\$\$|\$(?:\\.|[^$\\\n])+\$)|(`[^`\n]+`)|(\*\*[^*]+\*\*)|(\*[^*\n]+\*)/g;
+  var out = [];
+  var lastIndex = 0;
+  var match;
+
+  function filterPlainChunk(chunk) {
+    var subRe = /(\S+|\s+)/g;
+    var sm;
+    var buf = [];
+    while ((sm = subRe.exec(chunk)) !== null) {
+      if (/\S/.test(sm[0])) {
+        var idx = wordIdx++;
+        if (!erasedWords[String(idx)]) {
+          buf.push(sm[0]);
+        }
+      } else {
+        buf.push(sm[0]);
+      }
+    }
+    return buf.join('');
+  }
+
+  function filterWrappedChunk(raw, delim) {
+    var inner = raw.slice(delim.length, raw.length - delim.length);
+    var subRe = /(\S+|\s+)/g;
+    var sm;
+    var keptWords = 0;
+    var buf = [];
+    while ((sm = subRe.exec(inner)) !== null) {
+      if (/\S/.test(sm[0])) {
+        var idx = wordIdx++;
+        if (!erasedWords[String(idx)]) {
+          buf.push(sm[0]);
+          keptWords++;
+        }
+      } else {
+        buf.push(sm[0]);
+      }
+    }
+    if (keptWords === 0) { return ''; }
+    var cleaned = buf.join('').replace(/[ \t]{2,}/g, ' ').trim();
+    return cleaned ? (delim + cleaned + delim) : '';
+  }
+
+  while ((match = tokenRe.exec(body)) !== null) {
+    if (match.index > lastIndex) {
+      out.push(filterPlainChunk(body.slice(lastIndex, match.index)));
+    }
+    if (match[1]) {
+      var mIdx = mathIdx++;
+      if (!erasedMaths[String(mIdx)]) {
+        out.push(match[1]);
+      }
+    } else if (match[2]) {
+      out.push(filterWrappedChunk(match[2], '`'));
+    } else if (match[3]) {
+      out.push(filterWrappedChunk(match[3], '**'));
+    } else if (match[4]) {
+      out.push(filterWrappedChunk(match[4], '*'));
+    }
+    lastIndex = tokenRe.lastIndex;
+  }
+  if (lastIndex < body.length) {
+    out.push(filterPlainChunk(body.slice(lastIndex)));
+  }
+
+  var newBody = out.join('').replace(/[ \t]{2,}/g, ' ').trim();
+  if (!newBody) {
+    return '';
+  }
+  return parts.prefix + newBody;
+}
+
+function commitPendingTypedErases() {
+  var blockIds = Object.keys(inkErasePendingBlocks);
+  if (blockIds.length === 0) {
+    unwrapBlockWordsForErase();
+    inkErasePendingBlocks = {};
+    return false;
+  }
+
+  var doc = getActiveDoc();
+  var tab = getActiveTab(doc);
+  if (!doc || !tab) {
+    unwrapBlockWordsForErase();
+    inkErasePendingBlocks = {};
+    return false;
+  }
+
+  var pendingMap = inkErasePendingBlocks;
+  inkErasePendingBlocks = {};
+  inkEraseWrappedBlocks = [];
+
+  if (!inkErasePushedUndo) {
+    pushUndo(doc, 'Erase typed content', false);
+    inkErasePushedUndo = true;
+  }
+
+  var changed = false;
+  for (var i = 0; i < blockIds.length; i++) {
+    var bid = blockIds[i];
+    var entry = pendingMap[bid];
+    var loc = findBlockLoc(tab, bid);
+    if (!loc || !loc.block) { continue; }
+
+    if (entry.type === 'block') {
+      loc.list.splice(loc.index, 1);
+      if (loc.list.length === 0) {
+        loc.list.push({ id: uid('b'), type: 'text', text: '', createdAt: Date.now() });
+      }
+      changed = true;
+    } else if (entry.type === 'text') {
+      var updated = removeWordsAndMathFromText(loc.block.text, entry.words, entry.maths);
+      if (!updated) {
+        if (loc.list.length > 1) {
+          loc.list.splice(loc.index, 1);
+        } else {
+          loc.block.text = '';
+        }
+      } else {
+        loc.block.text = updated;
+      }
+      changed = true;
+    }
+  }
+
+  if (changed) {
+    if (tab.blocks.length === 0) {
+      tab.blocks.push({ id: uid('b'), type: 'text', text: '', createdAt: Date.now() });
+    }
+    var lastB = tab.blocks[tab.blocks.length - 1];
+    if (lastB && lastB.type !== 'text') {
+      tab.blocks.push({ id: uid('b'), type: 'text', text: '', createdAt: Date.now() + 1 });
+    }
+    if (typeof renumberOrderedLists === 'function') {
+      renumberOrderedLists(tab.blocks);
+    }
+    renderEditor();
+    redrawPageInk();
+  }
+  return changed;
 }
 
 function clearPageInk() {

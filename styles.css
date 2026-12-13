@@ -680,6 +680,19 @@ a.source-item-title:hover {
   visibility: hidden;
 }
 
+.ink-erasable-word.ink-erase-pending,
+.katex.ink-erase-pending,
+.katex-display.ink-erase-pending {
+  opacity: 0.22;
+  text-decoration: line-through;
+}
+
+.block.ink-erase-pending {
+  opacity: 0.25;
+  outline: 1px dashed #666;
+  border-radius: 4px;
+}
+
 .ink-toolbar {
   position: fixed;
   bottom: 16px;

@@ -223,6 +223,214 @@ function looksLikeTrailingPunctuation(strokes, lastStroke) {
   return false;
 }
 
+function looksLikeCircleStroke(stroke, allStrokes, tab) {
+  if (!stroke || !Array.isArray(stroke.p) || stroke.p.length < 16) {
+    return false;
+  }
+  var pts = stroke.p;
+  var bbox = getStrokeBBox(stroke);
+  /* Reject tiny letters like o/0/a/e while allowing circles around a word, symbol, or line */
+  if (bbox.width < 32 || bbox.height < 18) { return false; }
+  if (bbox.width * bbox.height < 800) { return false; }
+  var aspect = Math.max(bbox.width, bbox.height) / Math.max(1, Math.min(bbox.width, bbox.height));
+  if (aspect > 10) { return false; }
+
+  var numPts = pts.length >> 1;
+  var pathLen = 0;
+  var totalSignedAngle = 0;
+  var totalAbsAngle = 0;
+  var prevAngle = Math.atan2(pts[1] - bbox.cy, pts[0] - bbox.cx);
+
+  for (var i = 2; i < pts.length; i += 2) {
+    var dx = pts[i] - pts[i - 2];
+    var dy = pts[i + 1] - pts[i - 1];
+    pathLen += Math.sqrt(dx * dx + dy * dy);
+
+    var ang = Math.atan2(pts[i + 1] - bbox.cy, pts[i] - bbox.cx);
+    var dAng = ang - prevAngle;
+    while (dAng > Math.PI) { dAng -= Math.PI * 2; }
+    while (dAng < -Math.PI) { dAng += Math.PI * 2; }
+    totalSignedAngle += dAng;
+    totalAbsAngle += Math.abs(dAng);
+    prevAngle = ang;
+  }
+
+  /* Path length should be roughly ellipse perimeter (not a straight line or dense scribble) */
+  var boxPerim = 2 * (bbox.width + bbox.height);
+  if (pathLen < boxPerim * 0.52 || pathLen > boxPerim * 1.95) {
+    return false;
+  }
+
+  /* Must sweep at least ~240 deg predominantly in one rotational direction */
+  var absWinding = Math.abs(totalSignedAngle);
+  if (absWinding < 4.2 || totalAbsAngle <= 0 || (absWinding / totalAbsAngle) < 0.70) {
+    return false;
+  }
+
+  /* Must be closed or nearly closed (first 25% of points come close to last 25%) */
+  var segN = Math.max(2, Math.floor(numPts * 0.25));
+  var minCloseSq = Infinity;
+  for (var a = 0; a < segN; a++) {
+    var ax = pts[a * 2];
+    var ay = pts[a * 2 + 1];
+    for (var b = numPts - segN; b < numPts; b++) {
+      var ddx = ax - pts[b * 2];
+      var ddy = ay - pts[b * 2 + 1];
+      var dSq = ddx * ddx + ddy * ddy;
+      if (dSq < minCloseSq) { minCloseSq = dSq; }
+    }
+  }
+  var diag = Math.sqrt(bbox.width * bbox.width + bbox.height * bbox.height);
+  var closeLimit = Math.max(28, diag * 0.42);
+  if (Math.sqrt(minCloseSq) > closeLimit) {
+    return false;
+  }
+
+  /* Must actually enclose or overlap either a non-empty typed block or another ink stroke */
+  var overlapsContent = false;
+  var blockRects = getDomBlockInkRects(tab);
+  for (var k = 0; k < blockRects.length; k++) {
+    var br = blockRects[k];
+    if (br.text && br.text.trim() && boxesOverlapExpanded(bbox, br, 8, 8)) {
+      overlapsContent = true;
+      break;
+    }
+  }
+  if (!overlapsContent && Array.isArray(allStrokes)) {
+    for (var s = 0; s < allStrokes.length; s++) {
+      var st = allStrokes[s];
+      if (!st || st === stroke || (stroke.id && st.id === stroke.id)) { continue; }
+      var sb = getStrokeBBox(st);
+      if (boxesOverlapExpanded(bbox, sb, 4, 4)) {
+        overlapsContent = true;
+        break;
+      }
+    }
+  }
+  return overlapsContent;
+}
+
+function extractCircledDomContent(circleStroke, tab) {
+  var container = document.getElementById('editor-container');
+  var refCanvas = document.getElementById('page-ink-canvas');
+  if (!container || !circleStroke) {
+    return { snippet: '', blockIds: [], anchorBlockId: '' };
+  }
+  var bbox = getStrokeBBox(circleStroke);
+  var baseLeft = refCanvas
+    ? (refCanvas.getBoundingClientRect().left + (typeof inkOriginX === 'number' ? inkOriginX : 0))
+    : container.getBoundingClientRect().left;
+  var baseTop = refCanvas
+    ? refCanvas.getBoundingClientRect().top
+    : container.getBoundingClientRect().top;
+
+  var cMinX = baseLeft + bbox.minX - 6;
+  var cMaxX = baseLeft + bbox.maxX + 6;
+  var cMinY = baseTop + bbox.minY - 6;
+  var cMaxY = baseTop + bbox.maxY + 6;
+
+  function rectHitsCircle(r) {
+    if (!r || (r.width <= 0 && r.height <= 0)) { return false; }
+    var cx = (r.left + r.right) * 0.5;
+    var cy = (r.top + r.bottom) * 0.5;
+    if (cx >= cMinX && cx <= cMaxX && cy >= cMinY && cy <= cMaxY) { return true; }
+    var ix = Math.max(0, Math.min(r.right, cMaxX) - Math.max(r.left, cMinX));
+    var iy = Math.max(0, Math.min(r.bottom, cMaxY) - Math.max(r.top, cMinY));
+    var area = Math.max(1, r.width * r.height);
+    return (ix * iy) / area >= 0.35;
+  }
+
+  var els = container.querySelectorAll('[data-block-id]');
+  var parts = [];
+  var blockIds = [];
+  var anchorBlockId = '';
+  var bestDist = Infinity;
+  var circleClientCy = (cMinY + cMaxY) * 0.5;
+  var range = document.createRange ? document.createRange() : null;
+
+  for (var i = 0; i < els.length; i++) {
+    var el = els[i];
+    var bid = el.getAttribute('data-block-id');
+    if (!bid) { continue; }
+    var er = el.getBoundingClientRect();
+    if (er.right < cMinX || er.left > cMaxX || er.bottom < cMinY || er.top > cMaxY) {
+      continue;
+    }
+    var loc = tab ? findBlockLoc(tab, bid) : null;
+    var blk = loc ? loc.block : null;
+    if (!blk) { continue; }
+    /* Skip container blocks if an inner child block is what's circled */
+    if (blk.type === 'details' || blk.type === 'tabs') { continue; }
+
+    var dy = Math.abs((er.top + er.bottom) * 0.5 - circleClientCy);
+    if (dy < bestDist) {
+      bestDist = dy;
+      anchorBlockId = bid;
+    }
+    blockIds.push(bid);
+
+    if (blk.type === 'math') {
+      parts.push('$$' + String(blk.tex || '') + '$$');
+      continue;
+    }
+
+    if (blk.type === 'text') {
+      var view = el.querySelector('.block-view');
+      if (!view) { continue; }
+      var words = [];
+
+      var walkText = function (node) {
+        if (!node) { return; }
+        if (node.nodeType === 1) {
+          if (node.classList.contains('list-marker')) { return; }
+          if (node.classList.contains('katex-display') || node.classList.contains('katex')) {
+            if (rectHitsCircle(node.getBoundingClientRect())) {
+              var ann = node.querySelector('annotation[encoding="application/x-tex"]');
+              var tex = ann ? ann.textContent.trim() : (node.textContent || '').trim();
+              if (tex) { words.push('$' + tex + '$'); }
+            }
+            return;
+          }
+          var kids = node.childNodes;
+          for (var c = 0; c < kids.length; c++) { walkText(kids[c]); }
+          return;
+        }
+        if (node.nodeType === 3 && range) {
+          var txt = node.nodeValue || '';
+          var re = /\S+/g;
+          var m;
+          while ((m = re.exec(txt)) !== null) {
+            try {
+              range.setStart(node, m.index);
+              range.setEnd(node, m.index + m[0].length);
+              if (rectHitsCircle(range.getBoundingClientRect())) {
+                words.push(m[0]);
+              }
+            } catch (err) {}
+          }
+        }
+      }
+
+      walkText(view);
+      if (words.length > 0) {
+        parts.push(words.join(' '));
+      }
+      continue;
+    }
+
+    var preview = getBlockPlainPreview(blk);
+    if (preview) {
+      parts.push(preview.slice(0, 400));
+    }
+  }
+
+  return {
+    snippet: parts.join('\n').trim(),
+    blockIds: blockIds,
+    anchorBlockId: anchorBlockId
+  };
+}
+
 /* ---------- Offscreen Canvas Rendering ---------- */
 
 function drawStrokeToOffscreenCtx(ctx, stroke, offsetX, offsetY, overrideWidth, overrideColor) {
@@ -998,6 +1206,135 @@ function runInkAiOnCluster(doc, tab, seedStroke) {
   });
 }
 
+function buildInkCircleSystemPrompt() {
+  return [
+    'You are an AI study assistant embedded in an E-ink ML learning notetaker (ml-notes).',
+    'The user drew a black circle around something on their page (a typed word, phrase, equation, block, or handwritten note) to ask you to explain it further in the context of their notes.',
+    'You are given an image showing the circled region (gray document blocks with [b-xxx] IDs, any handwritten notes, and the bold black circle), the extracted DOM text/LaTeX inside the circle (if typed), and the full text of the active tab.',
+    '',
+    'OUTPUT STRICT JSON ONLY (no markdown fences, no commentary outside JSON):',
+    '{',
+    '  "action": "explain",',
+    '  "topic": "Short 2-8 word label of what was circled (using $...$ for math)",',
+    '  "anchorBlockId": "b-...",',
+    '  "answer": "Clear, direct deeper explanation in plain English with $...$ / $$...$$ LaTeX. Give the intuition, why it matters here, and a brief concrete example or breakdown if helpful. Keep it concise and easy to scan on E-ink."',
+    '}',
+    '',
+    'If the circle does not appear to enclose anything meaningful to explain (e.g. accidental stray loop in blank space), return strictly:',
+    '{"action": "none"}',
+    '',
+    'RULES:',
+    '- Prioritize the exact circled snippet / handwritten ink inside the circle rather than summarizing the entire page.',
+    '- Use the surrounding tab notes as context so your explanation connects directly to what the user is studying.',
+    '- Escape all LaTeX backslashes properly for valid JSON (e.g. "\\\\frac{1}{\\\\sqrt{d_k}}", "\\\\theta").'
+  ].join('\n');
+}
+
+function runInkAiOnCircle(doc, tab, circleStroke) {
+  if (!doc || !tab || !circleStroke || inkAiInFlight) { return; }
+  var apiKey = getGeminiApiKey();
+  if (!apiKey) {
+    showStatus('Set Gemini API key to explain circled notes', false, 3200);
+    return;
+  }
+
+  var docId = doc.id;
+  var tabId = tab.id;
+  var ctx = renderRegionContextPng([circleStroke], tab);
+  var domInfo = extractCircledDomContent(circleStroke, tab);
+  var docText = serializeTabForAi(doc, tab);
+  var suggestedAnchor = domInfo.anchorBlockId || ctx.anchorBlockId;
+
+  var userText = [
+    docText,
+    '',
+    '=== CIRCLED REGION CONTEXT ===',
+    'Extracted typed text/LaTeX inside circle: ' + (domInfo.snippet ? domInfo.snippet : '(none — likely handwritten ink inside circle)'),
+    'Overlapping block IDs: ' + (domInfo.blockIds.length ? domInfo.blockIds.join(', ') : (ctx.overlappingBlockIds.length ? ctx.overlappingBlockIds.join(', ') : '(none)')),
+    'Suggested anchorBlockId: ' + (suggestedAnchor || '(none)'),
+    'Explain what the user circled in more depth and respond with strict JSON.'
+  ].join('\n');
+
+  inkAiInFlight = true;
+  showStatus('Explaining circled...', true);
+
+  callGeminiGenerate(
+    GEMINI_MODEL_PRIMARY,
+    apiKey,
+    buildInkCircleSystemPrompt(),
+    [{
+      role: 'user',
+      parts: [
+        { inlineData: { mimeType: 'image/png', data: ctx.base64 } },
+        { text: userText }
+      ]
+    }],
+    1,
+    { useTools: false, jsonMode: true }
+  ).then(function (res) {
+    var parsed = parseJsonFromGemini(res.text);
+    if (!parsed || parsed.action !== 'explain' || !parsed.answer || !String(parsed.answer).trim()) {
+      showStatus('', false);
+      return;
+    }
+
+    var curDoc = getDocById(docId);
+    if (!curDoc) { return; }
+    var curTab = curDoc.tabs.find(function (t) { return t.id === tabId; });
+    if (!curTab) { return; }
+
+    pushUndo(curDoc, 'Explain circled', true);
+    /* Remove only the circle stroke itself, keeping any handwritten notes inside untouched */
+    removeClusterFromTab(curTab, [circleStroke]);
+
+    var topic = String(parsed.topic || domInfo.snippet || 'Circled note').trim();
+    if (topic.length > 90) { topic = topic.slice(0, 87) + '...'; }
+    var qaBlock = {
+      id: uid('b'),
+      type: 'qa',
+      turns: [{
+        q: 'Explain: ' + topic,
+        a: String(parsed.answer || ''),
+        sources: []
+      }],
+      pageIdx: 0,
+      backend: 'gemini',
+      createdAt: Date.now()
+    };
+
+    var anchorId = parsed.anchorBlockId || suggestedAnchor;
+    var anchorLoc = anchorId ? findBlockLoc(curTab, anchorId) : null;
+    if (anchorLoc) {
+      anchorLoc.list.splice(anchorLoc.index + 1, 0, qaBlock);
+    } else {
+      curTab.blocks.push(qaBlock);
+    }
+    if (curTab.blocks[curTab.blocks.length - 1].type !== 'text') {
+      curTab.blocks.push({ id: uid('b'), type: 'text', text: '', createdAt: Date.now() + 1 });
+    }
+
+    saveState();
+    if (curDoc.id === state.activeDocId && curTab.id === curDoc.activeTabId) {
+      renderEditor();
+      redrawPageInk();
+      updateInkUi();
+    }
+    showStatus('Explained circled note', false, 2400);
+  }).catch(function (err) {
+    var msg = (err && err.message) ? err.message : 'Request failed';
+    showStatus('Circle AI error: ' + msg, false, 4000);
+  }).then(function () {
+    inkAiInFlight = false;
+  });
+}
+
+window.onInkStrokeStarted = function () {
+  if (inkAiTimer) {
+    clearTimeout(inkAiTimer);
+    inkAiTimer = null;
+  }
+};
+
 window.onInkStrokeCommitted = function (stroke) {
   if (inkAiTimer) {
     clearTimeout(inkAiTimer);
@@ -1010,14 +1347,20 @@ window.onInkStrokeCommitted = function (stroke) {
   if (!doc || !tab) { return; }
   var strokes = getTabInk(tab);
 
-  if (!looksLikeTrailingPunctuation(strokes, stroke)) {
+  if (looksLikeTrailingPunctuation(strokes, stroke)) {
+    inkAiTimer = setTimeout(function () {
+      inkAiTimer = null;
+      runInkAiOnCluster(doc, tab, stroke);
+    }, 900);
     return;
   }
 
-  inkAiTimer = setTimeout(function () {
-    inkAiTimer = null;
-    runInkAiOnCluster(doc, tab, stroke);
-  }, 900);
+  if (looksLikeCircleStroke(stroke, strokes, tab)) {
+    inkAiTimer = setTimeout(function () {
+      inkAiTimer = null;
+      runInkAiOnCircle(doc, tab, stroke);
+    }, 1300);
+  }
 };
 
 /* ---------- Hover-Click S Pen OCR (with LaTeX support) ---------- */
