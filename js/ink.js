@@ -27,6 +27,7 @@ var inkErasePushedUndo = false;
 var inkEraseHitInk = false;
 var inkErasePendingBlocks = {};
 var inkEraseWrappedBlocks = [];
+window.__inkLastEraseEndTs = 0;
 var inkCurrentStroke = null; /* { id, w, c, p: [...], pr?: [...] } */
 var inkLastMidX = 0;
 var inkLastMidY = 0;
@@ -700,6 +701,7 @@ function finishActiveInkGesture() {
 
   if (inkErasingGesture) {
     inkErasingGesture = false;
+    window.__inkLastEraseEndTs = Date.now();
     var erasedTyped = commitPendingTypedErases();
     if (inkErasePushedUndo || erasedTyped) {
       saveState();

@@ -3,6 +3,7 @@
 /* ---------- Handwritten AI Triggers (? / !) & S Pen Hover-Click OCR ---------- */
 
 var inkAiTimer = null;
+var inkHoverOcrTimer = null;
 var inkAiInFlight = false;
 var inkAiOverlayEl = null;
 
@@ -1670,6 +1671,10 @@ window.onInkStrokeStarted = function () {
     clearTimeout(inkAiTimer);
     inkAiTimer = null;
   }
+  if (inkHoverOcrTimer) {
+    clearTimeout(inkHoverOcrTimer);
+    inkHoverOcrTimer = null;
+  }
   if (!inkAiInFlight) {
     hideInkAiPreviewBox();
   }
@@ -2076,6 +2081,13 @@ function ocrInkClusterAt(docX, docY) {
 
 window.addEventListener('einkbro-stylus-hover-click', function (e) {
   if (!e || !e.detail) { return; }
+  /* Ignore barrel clicks that are part of an erase gesture (active, eraser tool, or right after erasing) */
+  if ((typeof inkDrawing !== 'undefined' && inkDrawing) ||
+      (typeof inkErasingGesture !== 'undefined' && inkErasingGesture) ||
+      (typeof inkTool !== 'undefined' && inkTool === 'eraser') ||
+      (Date.now() - (window.__inkLastEraseEndTs || 0) < 900)) {
+    return;
+  }
   var clientX = Number(e.detail.clientX);
   var clientY = Number(e.detail.clientY);
   if (!isFinite(clientX) || !isFinite(clientY)) { return; }
@@ -2096,7 +2108,21 @@ window.addEventListener('einkbro-stylus-hover-click', function (e) {
   } else {
     return;
   }
-  ocrInkClusterAt(docX, docY);
+
+  /* Brief grace window so pressing the barrel button right before touching down to erase cancels OCR */
+  if (inkHoverOcrTimer) {
+    clearTimeout(inkHoverOcrTimer);
+    inkHoverOcrTimer = null;
+  }
+  inkHoverOcrTimer = setTimeout(function () {
+    inkHoverOcrTimer = null;
+    if ((typeof inkDrawing !== 'undefined' && inkDrawing) ||
+        (typeof inkErasingGesture !== 'undefined' && inkErasingGesture) ||
+        (Date.now() - (window.__inkLastEraseEndTs || 0) < 900)) {
+      return;
+    }
+    ocrInkClusterAt(docX, docY);
+  }, 320);
 });
 
 window.ocrNearestInk = function () {
