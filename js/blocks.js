@@ -1279,7 +1279,7 @@ function popOutQaBlock(block) {
   geminiChatTurns = clone(block.turns || []);
   geminiPageIdx = Math.max(0, Math.min(Math.max(0, geminiChatTurns.length - 1), Number(block.pageIdx) || 0));
   popupBackend = block.backend === 'agy' ? 'agy' : 'gemini';
-  popupWebSearch = Boolean(block.webSearch);
+  popupWebSearch = block.webSearch !== false;
   popupAgyConvId = block.agyConvId || '';
   geminiIsMinimized = false;
   var ov = document.getElementById('gemini-ask-overlay');
@@ -1328,7 +1328,7 @@ function dockPopupInline() {
   geminiChatTurns = [];
   geminiPageIdx = 0;
   popupBackend = 'gemini';
-  popupWebSearch = false;
+  popupWebSearch = true;
   popupAgyConvId = '';
   renderGeminiMessages();
   updateGeminiSizeButtons();
@@ -1346,6 +1346,9 @@ function buildQaBlock(block, idx, tab) {
   }
   if (typeof block.pageIdx !== 'number' || block.pageIdx < 0 || block.pageIdx >= block.turns.length) {
     block.pageIdx = block.turns.length - 1;
+  }
+  if (typeof block.webSearch !== 'boolean') {
+    block.webSearch = true;
   }
   var isBusy = false;
 

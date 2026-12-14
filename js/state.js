@@ -147,7 +147,7 @@ var geminiPageIdx = 0;
 var geminiBusy = false;
 var geminiIsMinimized = false;
 var popupBackend = 'gemini'; /* 'gemini' | 'agy' */
-var popupWebSearch = false; /* Google Search + URL/PDF context toggle for Gemini Q&A */
+var popupWebSearch = true; /* Google Search + URL/PDF context toggle for Gemini Q&A (on by default) */
 var popupAgyConvId = '';
 var lastEditSessions = {}; /* docId -> { backend, agyConvId, turns } */
 var AGY_BRIDGE_BASE = (location.hostname === '127.0.0.1' || location.hostname === 'localhost')

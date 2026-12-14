@@ -301,7 +301,7 @@ function triggerAiFromBlock(triggerBlock, promptText, backend) {
         if (badgeEl) { badgeEl.textContent = badgeText; }
         showStatus(badgeText, true);
       })
-    : callGeminiGenerate(GEMINI_MODEL_QA, apiKey, sysPrompt, [{ role: 'user', parts: [{ text: userMsg }] }], 1, { useTools: true, jsonMode: true });
+    : callGeminiGenerate(GEMINI_MODEL_QA, apiKey, sysPrompt, [{ role: 'user', parts: [{ text: userMsg }] }], 1, { useTools: true, webSearch: true, jsonMode: true });
 
   reqPromise
     .then(function (res) {
@@ -310,7 +310,9 @@ function triggerAiFromBlock(triggerBlock, promptText, backend) {
         /* Fallback: treat plain text as an answer */
         parsed = { action: 'answer', answer: res.text };
       }
-      if (!isAgy && res.urlContextDropped && Array.isArray(doc.sources) && doc.sources.length > 0) {
+      if (!isAgy && res.searchDropped) {
+        showStatus('Gemini: web search unavailable (check billing)', false, 4000);
+      } else if (!isAgy && res.urlContextDropped && Array.isArray(doc.sources) && doc.sources.length > 0) {
         showStatus('Gemini: urlContext unavailable', false, 3500);
       }
       handleAiResult(docId, tabId, triggerBlockId, reqId, reqStartTime, promptText, parsed, res.sources || [], isAgy ? 'agy' : 'gemini', res.conversationId || '');
@@ -1544,7 +1546,7 @@ function closeGeminiPopup() {
   geminiQueuedPrompts = [];
   geminiPageIdx = 0;
   popupBackend = 'gemini';
-  popupWebSearch = false;
+  popupWebSearch = true;
   popupAgyConvId = '';
   renderGeminiMessages();
   renderPopupQueue();
