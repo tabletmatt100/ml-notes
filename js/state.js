@@ -8,6 +8,7 @@ var GIST_ID = 'b270eaafff8dc051eca22cc33b394235';
 var GIST_NOTES_FILE = 'ml_notes_state.json';
 var GEMINI_MODEL_PRIMARY = 'gemini-3.5-flash-lite';
 var GEMINI_MODEL_FALLBACK = 'gemini-3.1-flash-lite';
+var GEMINI_MODEL_QA = 'gemini-4-hydrogen';
 var MIN_FONT = 13;
 var MAX_FONT = 28;
 var MAX_UNDO = 60;
@@ -146,6 +147,7 @@ var geminiPageIdx = 0;
 var geminiBusy = false;
 var geminiIsMinimized = false;
 var popupBackend = 'gemini'; /* 'gemini' | 'agy' */
+var popupWebSearch = false; /* Google Search + URL/PDF context toggle for Gemini Q&A */
 var popupAgyConvId = '';
 var lastEditSessions = {}; /* docId -> { backend, agyConvId, turns } */
 var AGY_BRIDGE_BASE = (location.hostname === '127.0.0.1' || location.hostname === 'localhost')

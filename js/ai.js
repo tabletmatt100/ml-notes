@@ -301,7 +301,7 @@ function triggerAiFromBlock(triggerBlock, promptText, backend) {
         if (badgeEl) { badgeEl.textContent = badgeText; }
         showStatus(badgeText, true);
       })
-    : callGeminiGenerate(GEMINI_MODEL_PRIMARY, apiKey, sysPrompt, [{ role: 'user', parts: [{ text: userMsg }] }], 1, { useTools: true, jsonMode: true });
+    : callGeminiGenerate(GEMINI_MODEL_QA, apiKey, sysPrompt, [{ role: 'user', parts: [{ text: userMsg }] }], 1, { useTools: true, jsonMode: true });
 
   reqPromise
     .then(function (res) {
@@ -926,7 +926,8 @@ function extractGroundingSources(candidate) {
 function callGeminiGenerate(modelName, apiKey, systemText, contents, attempt, opts) {
   var options = typeof opts === 'boolean' ? { jsonMode: opts, useTools: false } : (opts || {});
   var useTools = Boolean(options.useTools);
-  var toolLevel = options.toolLevel || (useTools ? 'url' : 'none');
+  var webSearch = Boolean(options.webSearch);
+  var toolLevel = options.toolLevel || (webSearch ? 'search_url' : (useTools ? 'url' : 'none'));
   var jsonMode = Boolean(options.jsonMode);
 
   var url = 'https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(modelName) + ':generateContent?key=' + encodeURIComponent(apiKey);
@@ -940,7 +941,9 @@ function callGeminiGenerate(modelName, apiKey, systemText, contents, attempt, op
     contents: contents,
     generationConfig: genCfg
   };
-  if (toolLevel === 'url') {
+  if (toolLevel === 'search_url') {
+    bodyObj.tools = [{ googleSearch: {} }, { urlContext: {} }];
+  } else if (toolLevel === 'url') {
     bodyObj.tools = [{ urlContext: {} }];
   }
 
@@ -965,37 +968,63 @@ function callGeminiGenerate(modelName, apiKey, systemText, contents, attempt, op
         text: textOut,
         model: modelName,
         sources: extractGroundingSources(cand),
-        urlContextDropped: Boolean(options.urlContextDropped)
+        urlContextDropped: Boolean(options.urlContextDropped),
+        searchDropped: Boolean(options.searchDropped)
       };
     });
   }).catch(function (err) {
     var tries = attempt || 1;
-    var msg = (err && err.message) || '';
-    /* Graceful fallback if a model rejects urlContext with HTTP 400 or 429 */
+    /* Graceful fallback if a model rejects googleSearch or urlContext with HTTP 400 or 429 */
+    if ((err.status === 400 || err.status === 429) && toolLevel === 'search_url') {
+      return callGeminiGenerate(modelName, apiKey, systemText, contents, 1, {
+        useTools: useTools,
+        webSearch: false,
+        toolLevel: useTools ? 'url' : 'none',
+        jsonMode: jsonMode,
+        urlContextDropped: Boolean(options.urlContextDropped),
+        searchDropped: true
+      });
+    }
     if ((err.status === 400 || err.status === 429) && toolLevel !== 'none') {
       return callGeminiGenerate(modelName, apiKey, systemText, contents, 1, {
         useTools: false,
+        webSearch: false,
         toolLevel: 'none',
         jsonMode: jsonMode,
-        urlContextDropped: true
+        urlContextDropped: true,
+        searchDropped: Boolean(options.searchDropped)
       });
     }
     if ((err.status === 503 || err.status === 429) && tries < 2) {
       return new Promise(function (resolve) { setTimeout(resolve, 900); }).then(function () {
         return callGeminiGenerate(modelName, apiKey, systemText, contents, tries + 1, {
           useTools: useTools,
+          webSearch: webSearch,
           toolLevel: toolLevel,
           jsonMode: jsonMode,
-          urlContextDropped: Boolean(options.urlContextDropped)
+          urlContextDropped: Boolean(options.urlContextDropped),
+          searchDropped: Boolean(options.searchDropped)
         });
+      });
+    }
+    if ((err.status === 503 || err.status === 429 || err.status === 404) && modelName === GEMINI_MODEL_QA) {
+      return callGeminiGenerate(GEMINI_MODEL_PRIMARY, apiKey, systemText, contents, 1, {
+        useTools: useTools,
+        webSearch: webSearch,
+        toolLevel: toolLevel,
+        jsonMode: jsonMode,
+        urlContextDropped: Boolean(options.urlContextDropped),
+        searchDropped: Boolean(options.searchDropped)
       });
     }
     if ((err.status === 503 || err.status === 429 || err.status === 404) && modelName === GEMINI_MODEL_PRIMARY) {
       return callGeminiGenerate(GEMINI_MODEL_FALLBACK, apiKey, systemText, contents, 1, {
         useTools: useTools,
+        webSearch: webSearch,
         toolLevel: toolLevel,
         jsonMode: jsonMode,
-        urlContextDropped: Boolean(options.urlContextDropped)
+        urlContextDropped: Boolean(options.urlContextDropped),
+        searchDropped: Boolean(options.searchDropped)
       });
     }
     throw err;
@@ -1055,6 +1084,7 @@ function getGeminiWindowActionsHtml(extraClass) {
   var cls = extraClass ? (' ' + extraClass) : '';
   var label = geminiIsMinimized ? 'Maximize (85%)' : 'Minimize (40%)';
   return '<div class="gemini-window-actions' + cls + '">' +
+    getSearchToggleBtnHtml(popupWebSearch, popupBackend === 'agy', '') +
     getBackendBtnHtml(popupBackend, '') +
     '<button type="button" class="gemini-dock-btn" aria-label="Switch to inline widget" title="Switch to inline widget">' +
       getDockInlineSvg() +
@@ -1084,6 +1114,16 @@ function updateGeminiSizeButtons() {
   document.querySelectorAll('#gemini-ask-overlay .gemini-backend-btn').forEach(function (btn) {
     btn.textContent = isAgy ? 'agy' : 'Gemini';
     btn.classList.toggle('is-agy', isAgy);
+  });
+  var searchSvg = getWebSearchSvg();
+  var searchLabel = popupWebSearch ? 'Web Search + PDF reading: ON' : 'Web Search + PDF reading: OFF';
+  document.querySelectorAll('#gemini-ask-overlay .gemini-search-btn').forEach(function (btn) {
+    btn.classList.toggle('is-active', Boolean(popupWebSearch));
+    btn.style.display = isAgy ? 'none' : '';
+    btn.setAttribute('aria-pressed', popupWebSearch ? 'true' : 'false');
+    btn.setAttribute('aria-label', searchLabel);
+    btn.setAttribute('title', searchLabel);
+    if (!btn.innerHTML) { btn.innerHTML = searchSvg; }
   });
   var inp = document.getElementById('gemini-ask-input');
   if (inp) {
@@ -1230,7 +1270,7 @@ function restoreEditorFocus() {
   if (lastText) { focusBlock(lastText.id, 'end'); }
 }
 
-function buildPopupSystemPrompt(isAgy, doc, tab) {
+function buildPopupSystemPrompt(isAgy, doc, tab, webSearch) {
   return [
     'You are an intelligent ML & math tutor and document editor embedded in a keyboard-first notetaker.',
     'You are conversing with the user inside a follow-up popup with full access to their current document blocks ([b-xxx]).',
@@ -1259,7 +1299,9 @@ function buildPopupSystemPrompt(isAgy, doc, tab) {
     'TOOLS & RULES:',
     isAgy
       ? '- Use tools SPARINGLY—only call search_web if genuinely unsure about a niche paper or exact formula. Do NOT create or edit files on disk.\n- SAVE SOURCES PROACTIVELY: Whenever you use search_web OR discuss any specific paper, method, or doc whose canonical URL you know (e.g. https://arxiv.org/abs/...), ALWAYS include "save_sources": [{"title": "Short title", "url": "https://...", "summary": "Compact key facts/formulas"}] in your JSON response (unless already in ATTACHED REFERENCE SOURCES) so fast Gemini (;) can read it later via urlContext.'
-      : '- You have URL Context enabled—read any URL in the prompt or ATTACHED REFERENCE SOURCES when helpful.',
+      : (webSearch
+          ? '- You have Google Search and URL Context enabled—search the web and read public PDFs/URLs when helpful, and include "save_sources": [{"title": "Short title", "url": "https://...", "summary": "Compact key facts/formulas"}] for key papers or docs worth saving.'
+          : '- You have URL Context enabled—read any URL in the prompt or ATTACHED REFERENCE SOURCES when helpful.'),
     '- Output STRICT JSON ONLY (no markdown fences, no commentary outside JSON). Escape LaTeX backslashes properly for JSON (e.g. "\\\\frac{1}{\\\\sqrt{d_k}}").',
     '',
     serializeTabForAi(doc, tab)
@@ -1338,7 +1380,8 @@ function runQaFollowup(opts) {
   var pendingIdx = opts.pendingIdx;
   var q = opts.q;
   var useAgy = Boolean(opts.useAgy);
-  var popupSys = buildPopupSystemPrompt(useAgy, doc, tab);
+  var webSearch = Boolean(opts.webSearch) && !useAgy;
+  var popupSys = buildPopupSystemPrompt(useAgy, doc, tab, webSearch);
 
   var reqP;
   if (useAgy) {
@@ -1369,12 +1412,18 @@ function runQaFollowup(opts) {
     }
     var srcPrefix = formatAttachedSourcesForPrompt(doc);
     contents.push({ role: 'user', parts: [{ text: srcPrefix ? (srcPrefix + '\n\n' + q) : q }] });
-    reqP = callGeminiGenerate(GEMINI_MODEL_PRIMARY, opts.apiKey, popupSys, contents, 1, { useTools: true, jsonMode: true });
+    reqP = callGeminiGenerate(GEMINI_MODEL_QA, opts.apiKey, popupSys, contents, 1, {
+      useTools: true,
+      webSearch: webSearch,
+      jsonMode: true
+    });
   }
 
   return reqP.then(function (res) {
     var parsed = parseJsonFromGemini(res.text);
-    if (!useAgy && res.urlContextDropped && Array.isArray(doc.sources) && doc.sources.length > 0) {
+    if (!useAgy && res.searchDropped) {
+      showStatus('Gemini: web search unavailable (check billing)', false, 4000);
+    } else if (!useAgy && res.urlContextDropped && Array.isArray(doc.sources) && doc.sources.length > 0) {
       showStatus('Gemini: urlContext unavailable', false, 3500);
     }
     if (parsed && parsed.action === 'edit' && Array.isArray(parsed.ops)) {
@@ -1495,6 +1544,7 @@ function closeGeminiPopup() {
   geminiQueuedPrompts = [];
   geminiPageIdx = 0;
   popupBackend = 'gemini';
+  popupWebSearch = false;
   popupAgyConvId = '';
   renderGeminiMessages();
   renderPopupQueue();
@@ -1519,9 +1569,10 @@ function submitPopupFollowup(overrideItem) {
   if (!q) { return; }
 
   var useAgy = overrideItem ? (overrideItem.backend === 'agy') : (popupBackend === 'agy');
+  var useSearch = overrideItem ? Boolean(overrideItem.webSearch) : Boolean(popupWebSearch);
   if (geminiBusy) {
     if (!overrideItem) {
-      geminiQueuedPrompts.push({ q: q, backend: useAgy ? 'agy' : 'gemini' });
+      geminiQueuedPrompts.push({ q: q, backend: useAgy ? 'agy' : 'gemini', webSearch: useSearch });
       inp.value = '';
       inp.style.height = '';
       renderPopupQueue();
@@ -1549,7 +1600,7 @@ function submitPopupFollowup(overrideItem) {
     inp.value = '';
     inp.style.height = '';
   }
-  var pendingIdx = geminiChatTurns.push({ q: q, a: useAgy ? 'Thinking (agy)...' : 'Thinking...' }) - 1;
+  var pendingIdx = geminiChatTurns.push({ q: q, a: useAgy ? 'Thinking (agy)...' : (useSearch ? 'Searching...' : 'Thinking...') }) - 1;
   geminiPageIdx = pendingIdx;
   geminiBusy = true;
   renderGeminiMessages();
@@ -1564,6 +1615,7 @@ function submitPopupFollowup(overrideItem) {
     pendingIdx: pendingIdx,
     q: q,
     useAgy: useAgy,
+    webSearch: useSearch,
     apiKey: apiKey,
     agyConvId: popupAgyConvId,
     onConvId: function (cid) { popupAgyConvId = cid; },

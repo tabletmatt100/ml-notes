@@ -1165,6 +1165,23 @@ function buildHtmlBlock(block, idx, tab) {
 }
 
 /* ---------- Inline Interactive Q&A Popup Widget (Exact Popup Look, Docked) ---------- */
+function getWebSearchSvg() {
+  return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+    '<circle cx="12" cy="12" r="9"></circle>' +
+    '<line x1="3" y1="12" x2="21" y2="12"></line>' +
+    '<path d="M12 3a14 14 0 0 1 0 18a14 14 0 0 1 0-18z"></path>' +
+  '</svg>';
+}
+
+function getSearchToggleBtnHtml(isActive, isHidden, extraCls) {
+  var cls = 'gemini-search-btn' + (isActive ? ' is-active' : '') + (extraCls ? (' ' + extraCls) : '');
+  var label = isActive ? 'Web Search + PDF reading: ON' : 'Web Search + PDF reading: OFF';
+  var styleAttr = isHidden ? ' style="display:none;"' : '';
+  return '<button type="button" class="' + cls + '" aria-pressed="' + (isActive ? 'true' : 'false') + '" aria-label="' + label + '" title="' + label + '"' + styleAttr + '>' +
+    getWebSearchSvg() +
+  '</button>';
+}
+
 function getBackendBtnHtml(backend, extraCls) {
   var isAgy = backend === 'agy';
   var cls = 'gemini-backend-btn' + (isAgy ? ' is-agy' : '') + (extraCls ? (' ' + extraCls) : '');
@@ -1262,6 +1279,7 @@ function popOutQaBlock(block) {
   geminiChatTurns = clone(block.turns || []);
   geminiPageIdx = Math.max(0, Math.min(Math.max(0, geminiChatTurns.length - 1), Number(block.pageIdx) || 0));
   popupBackend = block.backend === 'agy' ? 'agy' : 'gemini';
+  popupWebSearch = Boolean(block.webSearch);
   popupAgyConvId = block.agyConvId || '';
   geminiIsMinimized = false;
   var ov = document.getElementById('gemini-ask-overlay');
@@ -1286,6 +1304,7 @@ function dockPopupInline() {
     turns: clone(geminiChatTurns),
     pageIdx: geminiPageIdx,
     backend: popupBackend === 'agy' ? 'agy' : 'gemini',
+    webSearch: Boolean(popupWebSearch),
     agyConvId: popupAgyConvId || '',
     createdAt: Date.now()
   };
@@ -1309,6 +1328,7 @@ function dockPopupInline() {
   geminiChatTurns = [];
   geminiPageIdx = 0;
   popupBackend = 'gemini';
+  popupWebSearch = false;
   popupAgyConvId = '';
   renderGeminiMessages();
   updateGeminiSizeButtons();
@@ -1345,6 +1365,7 @@ function buildQaBlock(block, idx, tab) {
       '<button type="button" class="qa-next" aria-label="Next question">&#x203A;</button>' +
     '</div>' +
     '<div class="gemini-window-actions">' +
+      getSearchToggleBtnHtml(Boolean(block.webSearch), block.backend === 'agy', 'qa-search') +
       getBackendBtnHtml(block.backend, 'qa-backend') +
       '<button type="button" class="gemini-dock-btn qa-popout" aria-label="Switch to floating popup" title="Switch to floating popup">' + getPopOutSvg() + '</button>' +
       '<button type="button" class="gemini-close-btn qa-close" aria-label="Close and remove" title="Close and remove">&times;</button>' +
@@ -1447,6 +1468,7 @@ function buildQaBlock(block, idx, tab) {
     }
     var inlineActionsHtml = turns.length === 1
       ? '<div class="gemini-window-actions gemini-inline-close">' +
+          getSearchToggleBtnHtml(Boolean(block.webSearch), block.backend === 'agy', 'qa-search') +
           getBackendBtnHtml(block.backend, 'qa-backend') +
           '<button type="button" class="gemini-dock-btn qa-popout" aria-label="Switch to floating popup" title="Switch to floating popup">' + getPopOutSvg() + '</button>' +
           '<button type="button" class="gemini-close-btn qa-close" aria-label="Close and remove" title="Close and remove">&times;</button>' +
@@ -1457,6 +1479,16 @@ function buildQaBlock(block, idx, tab) {
     if (navBackendBtn) {
       navBackendBtn.textContent = block.backend === 'agy' ? 'agy' : 'Gemini';
       navBackendBtn.classList.toggle('is-agy', block.backend === 'agy');
+    }
+    var navSearchBtn = nav.querySelector('.qa-search');
+    if (navSearchBtn) {
+      var sOn = Boolean(block.webSearch);
+      var sLabel = sOn ? 'Web Search + PDF reading: ON' : 'Web Search + PDF reading: OFF';
+      navSearchBtn.classList.toggle('is-active', sOn);
+      navSearchBtn.style.display = block.backend === 'agy' ? 'none' : '';
+      navSearchBtn.setAttribute('aria-pressed', sOn ? 'true' : 'false');
+      navSearchBtn.setAttribute('aria-label', sLabel);
+      navSearchBtn.setAttribute('title', sLabel);
     }
     inp.placeholder = '';
 
@@ -1475,6 +1507,14 @@ function buildQaBlock(block, idx, tab) {
   renderQaTurn();
 
   box.addEventListener('click', function (e) {
+    if (e.target.closest && e.target.closest('.qa-search')) {
+      e.preventDefault();
+      block.webSearch = !block.webSearch;
+      saveState();
+      renderQaTurn();
+      inp.focus();
+      return;
+    }
     if (e.target.closest && e.target.closest('.qa-backend')) {
       e.preventDefault();
       block.backend = block.backend === 'agy' ? 'gemini' : 'agy';
@@ -1536,10 +1576,11 @@ function buildQaBlock(block, idx, tab) {
     var q = overrideItem ? String(overrideItem.q || '').trim() : inp.value.trim();
     if (!q) { return; }
     var useAgy = overrideItem ? (overrideItem.backend === 'agy') : (block.backend === 'agy');
+    var useSearch = overrideItem ? Boolean(overrideItem.webSearch) : Boolean(block.webSearch);
     var fromInk = Boolean(overrideItem && overrideItem.fromInk);
     if (isBusy) {
       if (!overrideItem || fromInk) {
-        queuedPrompts.push({ q: q, backend: useAgy ? 'agy' : 'gemini' });
+        queuedPrompts.push({ q: q, backend: useAgy ? 'agy' : 'gemini', webSearch: useSearch });
         if (!overrideItem) {
           inp.value = '';
           resizeQaInput();
@@ -1565,7 +1606,7 @@ function buildQaBlock(block, idx, tab) {
       inp.value = '';
       resizeQaInput();
     }
-    var pendingIdx = block.turns.push({ q: q, a: useAgy ? 'Thinking (agy)...' : 'Thinking...', sources: [] }) - 1;
+    var pendingIdx = block.turns.push({ q: q, a: useAgy ? 'Thinking (agy)...' : (useSearch ? 'Searching...' : 'Thinking...'), sources: [] }) - 1;
     block.pageIdx = pendingIdx;
     isBusy = true;
     renderQaTurn();
@@ -1579,6 +1620,7 @@ function buildQaBlock(block, idx, tab) {
       pendingIdx: pendingIdx,
       q: q,
       useAgy: useAgy,
+      webSearch: useSearch,
       apiKey: apiKey,
       agyConvId: block.agyConvId || '',
       onConvId: function (cid) { block.agyConvId = cid; },
@@ -1600,7 +1642,7 @@ function buildQaBlock(block, idx, tab) {
   wrap._submitQaFollowup = function (qText) {
     var qClean = String(qText || '').trim();
     if (!qClean) { return; }
-    submitQaPrompt({ q: qClean, backend: block.backend, fromInk: true });
+    submitQaPrompt({ q: qClean, backend: block.backend, webSearch: Boolean(block.webSearch), fromInk: true });
   };
 
   form.addEventListener('submit', function (e) {

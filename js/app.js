@@ -320,6 +320,14 @@ function initEvents() {
   /* Popup events */
   var ov = document.getElementById('gemini-ask-overlay');
   ov.addEventListener('click', function (e) {
+    if (e.target.closest && e.target.closest('.gemini-search-btn')) {
+      e.preventDefault();
+      popupWebSearch = !popupWebSearch;
+      updateGeminiSizeButtons();
+      var inpSearchFocus = document.getElementById('gemini-ask-input');
+      if (inpSearchFocus) { inpSearchFocus.focus(); }
+      return;
+    }
     if (e.target.closest && e.target.closest('.gemini-backend-btn')) {
       e.preventDefault();
       popupBackend = popupBackend === 'agy' ? 'gemini' : 'agy';

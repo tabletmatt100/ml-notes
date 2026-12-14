@@ -1523,6 +1523,36 @@ a.source-item-title:hover {
   color: var(--active-text) !important;
 }
 
+.gemini-search-btn {
+  width: 30px;
+  height: 28px;
+  min-width: 30px;
+  min-height: 28px;
+  padding: 0;
+  background: var(--surface) !important;
+  color: #666666 !important;
+  border: 1.5px solid #d4d4d4 !important;
+  border-radius: 4px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.gemini-search-btn svg {
+  width: 15px;
+  height: 15px;
+  margin: 0;
+  display: block;
+}
+
+.gemini-search-btn.is-active {
+  background: var(--active-bg) !important;
+  color: var(--active-text) !important;
+  border-color: var(--active-bg) !important;
+}
+
 /* Inline Q&A Popup Widget (identical look to floating popup, docked in doc) */
 .block-qa {
   margin: 12px 0;
