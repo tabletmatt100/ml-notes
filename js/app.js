@@ -325,7 +325,7 @@ function initEvents() {
       popupWebSearch = !popupWebSearch;
       updateGeminiSizeButtons();
       var inpSearchFocus = document.getElementById('gemini-ask-input');
-      if (inpSearchFocus) { inpSearchFocus.focus(); }
+      if (inpSearchFocus && !(typeof inkModeActive !== 'undefined' && inkModeActive)) { inpSearchFocus.focus(); }
       return;
     }
     if (e.target.closest && e.target.closest('.gemini-backend-btn')) {
@@ -333,7 +333,7 @@ function initEvents() {
       popupBackend = popupBackend === 'agy' ? 'gemini' : 'agy';
       updateGeminiSizeButtons();
       var inpFocus = document.getElementById('gemini-ask-input');
-      if (inpFocus) { inpFocus.focus(); }
+      if (inpFocus && !(typeof inkModeActive !== 'undefined' && inkModeActive)) { inpFocus.focus(); }
       return;
     }
     if (e.target.closest && e.target.closest('.gemini-dock-btn')) {

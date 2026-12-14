@@ -169,8 +169,63 @@ function initPageInk() {
     });
   }
 
+  /* Prevent soft keyboard from opening on any text input while in annotating mode */
+  function isKeyboardInputEl(el) {
+    if (!el || el.nodeType !== 1) { return false; }
+    if (el.isContentEditable) { return true; }
+    var tag = el.tagName;
+    if (tag === 'TEXTAREA') { return true; }
+    if (tag === 'INPUT') {
+      var t = (el.type || 'text').toLowerCase();
+      return t !== 'button' && t !== 'checkbox' && t !== 'radio' && t !== 'range' && t !== 'color' && t !== 'submit' && t !== 'reset' && t !== 'file';
+    }
+    return false;
+  }
+
+  function blockKeyboardEventInInkMode(e) {
+    if (!inkModeActive) { return; }
+    var target = e.target;
+    if (!isKeyboardInputEl(target)) { return; }
+    e.preventDefault();
+    if (target.blur) { target.blur(); }
+  }
+
+  document.addEventListener('pointerdown', blockKeyboardEventInInkMode, true);
+  document.addEventListener('mousedown', blockKeyboardEventInInkMode, true);
+  document.addEventListener('touchstart', blockKeyboardEventInInkMode, { capture: true, passive: false });
+  document.addEventListener('click', blockKeyboardEventInInkMode, true);
+  document.addEventListener('focusin', function (e) {
+    if (!inkModeActive) { return; }
+    if (isKeyboardInputEl(e.target)) {
+      if (e.target.blur) { e.target.blur(); }
+      if (typeof hideEinkCaret === 'function') { hideEinkCaret(); }
+    }
+  }, true);
+
   updateInkUi();
   scheduleInkRedraw();
+}
+
+function syncInputModeForInk(active) {
+  document.querySelectorAll('textarea, input').forEach(function (el) {
+    if (el.tagName === 'INPUT') {
+      var t = (el.type || 'text').toLowerCase();
+      if (t === 'button' || t === 'checkbox' || t === 'radio' || t === 'range' || t === 'color' || t === 'submit' || t === 'reset' || t === 'file') {
+        return;
+      }
+    }
+    if (active) {
+      if (!el.hasAttribute('data-ink-prev-inputmode')) {
+        el.setAttribute('data-ink-prev-inputmode', el.getAttribute('inputmode') || '');
+      }
+      el.setAttribute('inputmode', 'none');
+    } else if (el.hasAttribute('data-ink-prev-inputmode')) {
+      var prev = el.getAttribute('data-ink-prev-inputmode');
+      el.removeAttribute('data-ink-prev-inputmode');
+      if (prev) { el.setAttribute('inputmode', prev); }
+      else { el.removeAttribute('inputmode'); }
+    }
+  });
 }
 
 function setInkMode(active) {
@@ -213,6 +268,10 @@ function updateInkUi() {
   if (scrollEl) {
     scrollEl.classList.toggle('ink-mode-active', inkModeActive);
   }
+  if (document.body) {
+    document.body.classList.toggle('ink-mode-active', inkModeActive);
+  }
+  syncInputModeForInk(inkModeActive);
 
   if (inkCanvasEl) {
     inkCanvasEl.classList.toggle('is-active', inkModeActive);
@@ -424,7 +483,7 @@ function getInkDocPoint(e) {
 }
 
 function findInteractiveButtonUnderInkPointer(clientX, clientY) {
-  var selector = '.qa-close, .gemini-close-btn, .qa-prev, .qa-next, .qa-popout, .qa-backend';
+  var selector = '.qa-close, .gemini-close-btn, .qa-prev, .qa-next, .qa-popout, .qa-backend, .qa-search, .gemini-backend-btn, .gemini-search-btn';
   if (typeof document.elementsFromPoint === 'function') {
     var els = document.elementsFromPoint(clientX, clientY);
     for (var i = 0; i < els.length; i++) {

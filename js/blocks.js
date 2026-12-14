@@ -1512,7 +1512,7 @@ function buildQaBlock(block, idx, tab) {
       block.webSearch = !block.webSearch;
       saveState();
       renderQaTurn();
-      inp.focus();
+      if (!(typeof inkModeActive !== 'undefined' && inkModeActive)) { inp.focus(); }
       return;
     }
     if (e.target.closest && e.target.closest('.qa-backend')) {
@@ -1520,7 +1520,7 @@ function buildQaBlock(block, idx, tab) {
       block.backend = block.backend === 'agy' ? 'gemini' : 'agy';
       saveState();
       renderQaTurn();
-      inp.focus();
+      if (!(typeof inkModeActive !== 'undefined' && inkModeActive)) { inp.focus(); }
       return;
     }
     if (e.target.closest && e.target.closest('.qa-popout')) {
