@@ -1355,6 +1355,9 @@ function buildQaBlock(block, idx, tab) {
   var wrap = document.createElement('div');
   wrap.className = 'block block-qa';
   wrap.setAttribute('data-block-id', block.id);
+  if (typeof block.topGap === 'number' && block.topGap > 0) {
+    wrap.style.marginTop = Math.round(block.topGap) + 'px';
+  }
 
   var box = document.createElement('div');
   box.className = 'inline-qa-box';

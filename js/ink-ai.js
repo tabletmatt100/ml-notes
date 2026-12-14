@@ -1124,6 +1124,60 @@ function findOverlappingQaInput(cluster) {
   return best;
 }
 
+function insertQaBlockClearingInk(curDoc, curTab, qaBlock, anchorId, keptStrokes) {
+  var inkMaxY = 0;
+  if (Array.isArray(keptStrokes) && keptStrokes.length > 0) {
+    var box = getClusterBBox(keptStrokes);
+    if (box && isFinite(box.maxY)) { inkMaxY = box.maxY; }
+  }
+
+  var anchorLoc = anchorId ? findBlockLoc(curTab, anchorId) : null;
+  if (anchorLoc && anchorLoc.list === curTab.blocks && inkMaxY > 0) {
+    var byYIdx = findInsertionIndexForY(curTab, inkMaxY);
+    var insertIdx = Math.max(anchorLoc.index + 1, byYIdx);
+    curTab.blocks.splice(Math.min(curTab.blocks.length, insertIdx), 0, qaBlock);
+  } else if (anchorLoc) {
+    anchorLoc.list.splice(anchorLoc.index + 1, 0, qaBlock);
+  } else if (inkMaxY > 0) {
+    var yIdx = findInsertionIndexForY(curTab, inkMaxY);
+    curTab.blocks.splice(Math.min(curTab.blocks.length, yIdx), 0, qaBlock);
+  } else {
+    curTab.blocks.push(qaBlock);
+  }
+
+  if (curTab.blocks[curTab.blocks.length - 1].type !== 'text') {
+    curTab.blocks.push({ id: uid('b'), type: 'text', text: '', createdAt: Date.now() + 1 });
+  }
+
+  saveState();
+  if (curDoc.id === state.activeDocId && curTab.id === curDoc.activeTabId) {
+    renderEditor();
+    if (inkMaxY > 0) {
+      var qaEl = document.querySelector('#editor-container [data-block-id="' + qaBlock.id + '"]');
+      var refCanvas = document.getElementById('page-ink-canvas');
+      var container = document.getElementById('editor-container');
+      if (qaEl && (refCanvas || container)) {
+        var baseTop = refCanvas ? refCanvas.getBoundingClientRect().top : container.getBoundingClientRect().top;
+        var qaTop = qaEl.getBoundingClientRect().top - baseTop;
+        if (qaTop < inkMaxY + 12) {
+          var gap = Math.min(600, Math.ceil(inkMaxY + 16 - qaTop));
+          if (gap > 0) {
+            qaBlock.topGap = gap;
+            qaEl.style.marginTop = gap + 'px';
+            saveState();
+          }
+        }
+      }
+    }
+    if (typeof syncInkCanvasSizeAndRedraw === 'function') {
+      syncInkCanvasSizeAndRedraw();
+    } else {
+      redrawPageInk();
+    }
+    updateInkUi();
+  }
+}
+
 function findInsertionIndexForY(tab, targetY) {
   if (!tab || !Array.isArray(tab.blocks) || tab.blocks.length === 0) {
     return 0;
@@ -1396,6 +1450,7 @@ function runInkAiOnCluster(doc, tab, seedStroke) {
     if (parsed.action === 'answer') {
       pushUndo(curDoc, 'Handwritten question', true);
       var toEraseAnswer = selectStrokesToErase(cluster, parsed.eraseBoxes, ctx, seedStroke);
+      var keptAnswerStrokes = cluster.filter(function (st) { return toEraseAnswer.indexOf(st) === -1; });
       removeClusterFromTab(curTab, toEraseAnswer);
 
       var qaBlock = {
@@ -1412,22 +1467,7 @@ function runInkAiOnCluster(doc, tab, seedStroke) {
       };
 
       var anchorId = parsed.anchorBlockId || ctx.anchorBlockId;
-      var anchorLoc = anchorId ? findBlockLoc(curTab, anchorId) : null;
-      if (anchorLoc) {
-        anchorLoc.list.splice(anchorLoc.index + 1, 0, qaBlock);
-      } else {
-        curTab.blocks.push(qaBlock);
-      }
-      if (curTab.blocks[curTab.blocks.length - 1].type !== 'text') {
-        curTab.blocks.push({ id: uid('b'), type: 'text', text: '', createdAt: Date.now() + 1 });
-      }
-
-      saveState();
-      if (curDoc.id === state.activeDocId && curTab.id === curDoc.activeTabId) {
-        renderEditor();
-        redrawPageInk();
-        updateInkUi();
-      }
+      insertQaBlockClearingInk(curDoc, curTab, qaBlock, anchorId, keptAnswerStrokes);
       showStatus('Answered handwritten question', false, 2400);
       return;
     }
@@ -1666,6 +1706,7 @@ function runInkAiOnCheckmark(doc, tab, checkStroke) {
 
     pushUndo(curDoc, 'Check work', true);
     /* Remove only the trigger checkmark; keep all of the user's handwritten notes and typed text untouched */
+    var keptCheckStrokes = contextCluster.filter(function (st) { return st !== checkStroke; });
     removeClusterFromTab(curTab, [checkStroke]);
 
     var topic = String(parsed.topic || 'Work').trim();
@@ -1684,22 +1725,7 @@ function runInkAiOnCheckmark(doc, tab, checkStroke) {
     };
 
     var anchorId = parsed.anchorBlockId || ctx.anchorBlockId;
-    var anchorLoc = anchorId ? findBlockLoc(curTab, anchorId) : null;
-    if (anchorLoc) {
-      anchorLoc.list.splice(anchorLoc.index + 1, 0, qaBlock);
-    } else {
-      curTab.blocks.push(qaBlock);
-    }
-    if (curTab.blocks[curTab.blocks.length - 1].type !== 'text') {
-      curTab.blocks.push({ id: uid('b'), type: 'text', text: '', createdAt: Date.now() + 1 });
-    }
-
-    saveState();
-    if (curDoc.id === state.activeDocId && curTab.id === curDoc.activeTabId) {
-      renderEditor();
-      redrawPageInk();
-      updateInkUi();
-    }
+    insertQaBlockClearingInk(curDoc, curTab, qaBlock, anchorId, keptCheckStrokes);
     var statusLabel = parsed.verdict === 'correct' ? 'Looks correct!' : 'Checked work';
     showStatus(statusLabel, false, 2400);
   }).catch(function (err) {
