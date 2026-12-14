@@ -1741,14 +1741,7 @@ window.onInkStrokeCommitted = function (stroke) {
   var strokes = getTabInk(tab);
 
   if (looksLikeTrailingPunctuation(strokes, stroke)) {
-    var qCluster = findInkCluster(strokes, stroke);
-    if (qCluster.length > 0) {
-      showInkAiPreviewBox(computeRegionContextBox(qCluster, tab), 'Detected ? / !', false);
-    }
-    inkAiTimer = setTimeout(function () {
-      inkAiTimer = null;
-      runInkAiOnCluster(doc, tab, stroke);
-    }, 900);
+    runInkAiOnCluster(doc, tab, stroke);
     return;
   }
 
