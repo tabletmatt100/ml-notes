@@ -299,31 +299,75 @@ function findClusterNearPoint(strokes, docX, docY, maxDist) {
   return findInkCluster(strokes, bestStroke);
 }
 
+function getStrokeBottomTipX(stroke) {
+  var pts = (stroke && Array.isArray(stroke.p)) ? stroke.p : [];
+  if (pts.length < 2) { return 0; }
+  var bestY = -Infinity;
+  var bestX = pts[pts.length - 2];
+  for (var i = 0; i < pts.length; i += 2) {
+    if (pts[i + 1] > bestY) {
+      bestY = pts[i + 1];
+      bestX = pts[i];
+    }
+  }
+  return bestX;
+}
+
+function isDotUnderStem(dotStroke, stemStroke) {
+  if (!dotStroke || !stemStroke || dotStroke === stemStroke) { return false; }
+  var dotBox = getStrokeBBox(dotStroke);
+  var stemBox = getStrokeBBox(stemStroke);
+
+  if (stemBox.height < 9) { return false; }
+
+  var maxDotDim = Math.max(20, Math.min(30, stemBox.height * 0.65));
+  if (dotBox.width > maxDotDim || dotBox.height > maxDotDim) { return false; }
+
+  /* Dot must be below the vertical midpoint of the stem (rejects i/j dots above) */
+  if (dotBox.cy <= stemBox.cy) { return false; }
+
+  var minYAllowed = stemBox.maxY - Math.max(12, stemBox.height * 0.32);
+  var maxYAllowed = stemBox.maxY + Math.max(40, stemBox.height * 0.95);
+  if (dotBox.minY < minYAllowed || dotBox.minY > maxYAllowed) { return false; }
+
+  /* Reject a normal period "." sitting to the right of a tall letter at the baseline */
+  if (dotBox.cx > stemBox.maxX + 8 && dotBox.cy <= stemBox.maxY + 3) { return false; }
+
+  var pts = Array.isArray(stemStroke.p) ? stemStroke.p : [];
+  var endX = pts.length >= 2 ? pts[pts.length - 2] : stemBox.cx;
+  var bottomX = getStrokeBottomTipX(stemStroke);
+  var dx = Math.min(
+    Math.abs(dotBox.cx - stemBox.cx),
+    Math.abs(dotBox.cx - endX),
+    Math.abs(dotBox.cx - bottomX)
+  );
+  var maxDx = Math.max(28, stemBox.width * 1.15, stemBox.height * 0.7);
+  return dx <= maxDx;
+}
+
 function looksLikeTrailingPunctuation(strokes, lastStroke) {
   if (!Array.isArray(strokes) || strokes.length < 2 || !lastStroke) {
     return false;
   }
-  var dotBox = getStrokeBBox(lastStroke);
-  if (dotBox.width > 16 || dotBox.height > 16) {
-    return false;
-  }
-
   var lastIdx = strokes.lastIndexOf(lastStroke);
   if (lastIdx <= 0) { return false; }
 
-  var startIdx = Math.max(0, lastIdx - 6);
+  /* Case 1: Standard stem-then-dot (? or !) */
+  var startIdx = Math.max(0, lastIdx - 8);
   for (var i = lastIdx - 1; i >= startIdx; i--) {
-    var stem = strokes[i];
-    if (!stem) { continue; }
-    var stemBox = getStrokeBBox(stem);
-    if (stemBox.height < 12) { continue; }
-    if (dotBox.minY >= stemBox.maxY - 6 && dotBox.minY <= stemBox.maxY + 26) {
-      var maxDx = Math.max(22, stemBox.width * 0.85);
-      if (Math.abs(dotBox.cx - stemBox.cx) <= maxDx) {
-        return true;
-      }
+    if (isDotUnderStem(lastStroke, strokes[i])) {
+      return true;
     }
   }
+
+  /* Case 2: Dot drawn slightly before stem (or stem re-drawn right after dot) */
+  var prevStart = Math.max(0, lastIdx - 2);
+  for (var j = lastIdx - 1; j >= prevStart; j--) {
+    if (isDotUnderStem(strokes[j], lastStroke)) {
+      return true;
+    }
+  }
+
   return false;
 }
 
@@ -1156,8 +1200,9 @@ function buildInkAiSystemPrompt() {
     'You are given an image showing gray document blocks labeled with [b-xxx] IDs, with black handwritten stylus ink drawn on top (which may include text, math symbols/LaTeX, circles, underlines, or arrows), plus the full serialized text of the active tab.',
     '',
     'DECIDE WHETHER TO ACT:',
-    '- ONLY act if the black handwritten ink clearly ends with "?" (a question) OR "!" (any edit/insert command — no circle required; e.g., "insert an example!", "add a proof!", "graph sigmoid!", OR circling/underlining a block and writing "remove!", "simplify!", "rewrite!").',
-    '- If the handwriting does NOT clearly end with "?" or "!", return strictly: {"action": "none"}',
+    '- The stroke detector already noticed a likely trailing "?" or "!" in the black handwritten ink. Be forgiving of fast, slanted, or messy stylus handwriting (e.g., a quick hook+dot for "?" or a slanted line+dot for "!", or a standalone "?" next to a formula/block meaning "explain this").',
+    '- Act if the black handwritten ink ends with (or is) a "?" (question) OR "!" (any edit/insert command — no circle required; e.g., "insert an example!", "add a proof!", "graph sigmoid!", OR circling/underlining a block and writing "remove!", "simplify!", "rewrite!").',
+    '- ONLY return {"action": "none"} if the ink is clearly NOT a question or command (for example, ordinary math notation like a factorial "n!", letters like "i"/"j", or a normal period ".").',
     '',
     'OUTPUT STRICT JSON ONLY (no markdown fences, no commentary outside JSON):',
     '',
