@@ -27,6 +27,8 @@ var inkErasePushedUndo = false;
 var inkEraseHitInk = false;
 var inkErasePendingBlocks = {};
 var inkEraseWrappedBlocks = [];
+var inkEraseTrail = [];
+var inkEraseTrailLen = 0;
 window.__inkLastEraseEndTs = 0;
 var inkCurrentStroke = null; /* { id, w, c, p: [...], pr?: [...] } */
 var inkLastMidX = 0;
@@ -362,11 +364,78 @@ function syncInkCanvasSizeAndRedraw() {
 
 function configureInkContext(width, color) {
   inkCtx.setTransform(inkDpr, 0, 0, inkDpr, 0, 0);
+  inkCtx.setLineDash([]);
+  inkCtx.lineDashOffset = 0;
   inkCtx.lineCap = 'round';
   inkCtx.lineJoin = 'round';
   inkCtx.strokeStyle = color || inkColor;
   inkCtx.fillStyle = color || inkColor;
   inkCtx.lineWidth = width || inkWidth;
+}
+
+function configureEraseTrailContext(dashOffset) {
+  inkCtx.setTransform(inkDpr, 0, 0, inkDpr, 0, 0);
+  inkCtx.lineCap = 'round';
+  inkCtx.lineJoin = 'round';
+  inkCtx.strokeStyle = '#555555';
+  inkCtx.fillStyle = '#555555';
+  inkCtx.lineWidth = 1.8;
+  inkCtx.setLineDash([4, 6]);
+  inkCtx.lineDashOffset = dashOffset || 0;
+}
+
+function drawEraseTrailOnCtx(pts) {
+  if (!inkCtx || !pts || pts.length < 2) { return; }
+  var ox = inkOriginX;
+  configureEraseTrailContext(0);
+  if (pts.length === 2) {
+    inkCtx.beginPath();
+    inkCtx.arc(pts[0] + ox, pts[1], 1.2, 0, Math.PI * 2);
+    inkCtx.fill();
+    inkCtx.setLineDash([]);
+    inkCtx.lineDashOffset = 0;
+    return;
+  }
+  inkCtx.beginPath();
+  inkCtx.moveTo(pts[0] + ox, pts[1]);
+  for (var i = 2; i < pts.length; i += 2) {
+    inkCtx.lineTo(pts[i] + ox, pts[i + 1]);
+  }
+  inkCtx.stroke();
+  inkCtx.setLineDash([]);
+  inkCtx.lineDashOffset = 0;
+}
+
+function appendInkEraseTrailPoint(docX, docY) {
+  if (!inkCtx) { return; }
+  var ox = inkOriginX;
+  if (inkEraseTrail.length === 0) {
+    inkEraseTrail.push(docX, docY);
+    inkEraseTrailLen = 0;
+    configureEraseTrailContext(0);
+    inkCtx.beginPath();
+    inkCtx.arc(docX + ox, docY, 1.2, 0, Math.PI * 2);
+    inkCtx.fill();
+    inkCtx.setLineDash([]);
+    inkCtx.lineDashOffset = 0;
+    return;
+  }
+  var prevX = inkEraseTrail[inkEraseTrail.length - 2];
+  var prevY = inkEraseTrail[inkEraseTrail.length - 1];
+  var dx = docX - prevX;
+  var dy = docY - prevY;
+  var distSq = dx * dx + dy * dy;
+  if (distSq < 4) { return; }
+  var dist = Math.sqrt(distSq);
+  inkEraseTrail.push(docX, docY);
+  configureEraseTrailContext(inkEraseTrailLen);
+  inkCtx.beginPath();
+  inkCtx.moveTo(prevX + ox, prevY);
+  inkCtx.lineTo(docX + ox, docY);
+  inkCtx.stroke();
+  inkCtx.setLineDash([]);
+  inkCtx.lineDashOffset = 0;
+  inkEraseTrailLen += dist;
 }
 
 function drawStrokeOnCtx(stroke) {
@@ -446,15 +515,18 @@ function redrawPageInk() {
   if (!inkCanvasEl || !inkCtx) { return; }
   inkCtx.setTransform(1, 0, 0, 1, 0, 0);
   inkCtx.clearRect(0, 0, inkCanvasEl.width, inkCanvasEl.height);
-  if (!inkVisible) { return; }
-
-  var tab = getActiveTab();
-  var strokes = tab && Array.isArray(tab.ink) ? tab.ink : [];
-  for (var i = 0; i < strokes.length; i++) {
-    drawStrokeOnCtx(strokes[i]);
+  if (inkVisible) {
+    var tab = getActiveTab();
+    var strokes = tab && Array.isArray(tab.ink) ? tab.ink : [];
+    for (var i = 0; i < strokes.length; i++) {
+      drawStrokeOnCtx(strokes[i]);
+    }
+    if (inkCurrentStroke) {
+      drawStrokeOnCtx(inkCurrentStroke);
+    }
   }
-  if (inkCurrentStroke) {
-    drawStrokeOnCtx(inkCurrentStroke);
+  if (inkErasingGesture && inkEraseTrail.length >= 2) {
+    drawEraseTrailOnCtx(inkEraseTrail);
   }
 }
 
@@ -573,6 +645,8 @@ function onInkPointerDown(e) {
   inkEraseHitInk = false;
   inkErasePendingBlocks = {};
   inkEraseWrappedBlocks = [];
+  inkEraseTrail = [];
+  inkEraseTrailLen = 0;
 
   if (inkErasingGesture) {
     if (typeof window.onInkStrokeStarted === 'function') {
@@ -666,6 +740,8 @@ function onInkPointerMove(e) {
     }
     if (hitBarrel) {
       inkErasingGesture = true;
+      inkEraseTrail = [];
+      inkEraseTrailLen = 0;
       if (inkCurrentStroke && inkCurrentStroke.p.length <= 8) {
         inkCurrentStroke = null;
         redrawPageInk();
@@ -774,8 +850,14 @@ function finishActiveInkGesture() {
 
   if (inkErasingGesture) {
     inkErasingGesture = false;
+    var hadEraseTrail = inkEraseTrail.length > 0;
+    inkEraseTrail = [];
+    inkEraseTrailLen = 0;
     window.__inkLastEraseEndTs = Date.now();
     var erasedTyped = commitPendingTypedErases();
+    if (hadEraseTrail && !erasedTyped) {
+      redrawPageInk();
+    }
     if (inkErasePushedUndo || erasedTyped) {
       saveState();
       updateUndoButton();
@@ -870,6 +952,7 @@ function eraseStrokesNear(x, y) {
 }
 
 function handleInkErasePoint(docX, docY, clientX, clientY) {
+  appendInkEraseTrailPoint(docX, docY);
   if (eraseStrokesNear(docX, docY)) {
     inkEraseHitInk = true;
     return;
@@ -1177,6 +1260,8 @@ function commitPendingTypedErases() {
   var pendingMap = inkErasePendingBlocks;
   inkErasePendingBlocks = {};
   inkEraseWrappedBlocks = [];
+  inkEraseTrail = [];
+  inkEraseTrailLen = 0;
 
   if (!inkErasePushedUndo) {
     pushUndo(doc, 'Erase typed content', false);
