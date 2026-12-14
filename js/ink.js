@@ -319,7 +319,21 @@ function syncInkCanvasSizeAndRedraw() {
   var contentH = containerEl
     ? (containerEl.offsetTop + containerEl.offsetHeight + 160)
     : scrollEl.clientHeight;
-  var cssH = Math.min(32000, Math.max(scrollEl.clientHeight, contentH, 1));
+  /* Never shrink the ink canvas shorter than the lowest stroke on the tab (e.g. when a Q&A paginator switches to a shorter turn) */
+  var maxInkY = 0;
+  if (typeof state !== 'undefined' && state && typeof getActiveTab === 'function') {
+    var activeTab = getActiveTab();
+    var strokes = (activeTab && Array.isArray(activeTab.ink)) ? activeTab.ink : [];
+    for (var sIdx = 0; sIdx < strokes.length; sIdx++) {
+      var pts = strokes[sIdx] && strokes[sIdx].p;
+      if (!Array.isArray(pts)) { continue; }
+      for (var pIdx = 1; pIdx < pts.length; pIdx += 2) {
+        if (pts[pIdx] > maxInkY) { maxInkY = pts[pIdx]; }
+      }
+    }
+  }
+  var inkNeededH = maxInkY > 0 ? (maxInkY + 160) : 0;
+  var cssH = Math.min(32000, Math.max(scrollEl.clientHeight, contentH, inkNeededH, 1));
   var originX = containerEl ? containerEl.offsetLeft : 0;
 
   /* Cap canvas backing store height to 8192px to stay well inside Android Chrome limits */
