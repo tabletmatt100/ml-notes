@@ -2695,12 +2695,21 @@ function buildInkOcrSystemPrompt(isInline) {
     '',
     'BLOCK SCHEMAS:',
     '- Standalone equation or formula: {"type": "math", "tex": "..."}  (NO $$ delimiters)',
-    '- Text block (heading, paragraph, list item, or mixed text + inline math): {"type": "text", "text": "... $...$ ..."}',
+    '- Text block (heading, paragraph, list item, or mixed text + inline math): {"type": "text", "text": "... $...$ ..."}'
+  ];
+
+  if (!isInline) {
+    rules.push(
+      '- Drawn diagram, flowchart, tree, plot, geometry figure, architecture box-and-arrow drawing, or labeled sketch: {"type": "html", "title": "Optional short label", "html": "<svg viewBox=\\"0 0 W H\\" ...>...</svg>"}'
+    );
+  }
+
+  rules.push(
     '',
     'FORMATTING & LINE-BREAK RULES:',
     '- REFLOW WRAPPED LINES: Handwriting often wraps to a new line simply because the writer ran out of horizontal space. Merge wrapped lines that belong to the same sentence, thought, or list item into a single continuous line with spaces—do NOT preserve arbitrary physical line breaks or insert raw "\\n" inside a text block.',
-    '- LOGICAL BREAKS ONLY: Split into separate blocks only when the content logically calls for it (a heading, a new paragraph or distinct idea, each bullet or numbered list item, or a standalone display equation).'
-  ];
+    '- LOGICAL BREAKS ONLY: Split into separate blocks only when the content logically calls for it (a heading, a new paragraph or distinct idea, each bullet or numbered list item, a standalone display equation, or a drawn diagram).'
+  );
 
   if (isInline) {
     rules.push(
@@ -2712,7 +2721,13 @@ function buildInkOcrSystemPrompt(isInline) {
       '  - Headings: "# ...", "## ...", or "### ..." for titles, underlined/larger headers, or standalone topic labels above notes (prefer "## " or "### " for section headings).',
       '  - Lists: "- item" for bullet/dashed lists and "1. item" for numbered lists (one item per block).',
       '  - Emphasis: "**term:** ..." for clear label/definition pairs when helpful, without over-bolding.',
-      '  - Keep simple standalone formulas or short single-thought notes clean without forcing unnecessary headings.'
+      '  - Keep simple standalone formulas or short single-thought notes clean without forcing unnecessary headings.',
+      '- DIAGRAMS & SKETCHES ("html" blocks):',
+      '  - Use an "html" block ONLY when the ink actually contains a drawn diagram, flowchart, graph/axes, tree, geometry figure, circuit, or labeled visual sketch. Never wrap plain text, lists, or standalone equations in HTML.',
+      '  - If the ink has both handwritten notes/equations and a drawn diagram, output them in reading order as separate "text"/"math" and "html" blocks.',
+      '  - Render diagrams as static, self-contained HTML with clean inline `<svg viewBox="0 0 W H">` (no `<script>`, no external URLs). Give SVG explicit `viewBox` with comfortable padding so labels never clip.',
+      '  - Use E-ink monochrome/grayscale styling only: `#fff` background, soft gray fills (`#f4f4f4`, `#eaeaea`), crisp strokes (`#111`, `#333`), muted gray secondary lines/labels (`#555`, `#666`, `#ccc`), no heavy drop shadows, `max-width: 100%`.',
+      '  - Preserve all handwritten labels, arrows, axes, and layout relationships faithfully; keep `title` empty unless the drawing has a clear caption/title.'
     );
   }
 
@@ -2779,6 +2794,12 @@ function sanitizeOcrBlocks(blocks) {
         b.text = cleanedText;
         out.push(b);
       }
+    } else if (b.type === 'html') {
+      var cleanedHtml = String(b.html || '').trim();
+      if (cleanedHtml) {
+        b.html = cleanedHtml;
+        out.push(b);
+      }
     } else {
       out.push(b);
     }
@@ -2813,7 +2834,10 @@ function parseOcrBlocksFromGemini(raw) {
     if (Array.isArray(parsed)) { return parsed; }
     if (typeof parsed === 'object') {
       if (Array.isArray(parsed.blocks)) { return parsed.blocks; }
-      if (parsed.type === 'math' || parsed.type === 'text') { return [parsed]; }
+      if (parsed.type === 'math' || parsed.type === 'text' || parsed.type === 'html') { return [parsed]; }
+      if (typeof parsed.html === 'string' && parsed.html.trim()) {
+        return [{ type: 'html', title: parsed.title ? String(parsed.title) : '', html: parsed.html }];
+      }
       if (typeof parsed.tex === 'string' && parsed.tex.trim()) {
         return [{ type: 'math', tex: parsed.tex }];
       }
@@ -3031,7 +3055,7 @@ function ocrInkCluster(doc, tab, cluster) {
         {
           text: inlineTarget
             ? 'Transcribe this handwritten inline continuation into ml-notes blocks, reflowing any wrapped lines.'
-            : 'Transcribe and format this handwritten note/math into clean ml-notes blocks, reflowing wrapped lines and using headings/lists where logical.'
+            : 'Transcribe and format this handwritten note, math, or diagram into clean ml-notes blocks, reflowing wrapped lines and rendering any drawn diagram as a clean grayscale SVG/HTML block.'
         }
       ]
     }],
@@ -3102,7 +3126,14 @@ function ocrInkCluster(doc, tab, cluster) {
       redrawPageInk();
       updateInkUi();
     }
-    showStatus(mergedInline ? 'Appended handwriting inline' : 'Converted handwriting to text/LaTeX', false, 2400);
+    var hasDiagram = normBlocks.some(function (b) { return b && b.type === 'html'; });
+    showStatus(
+      mergedInline
+        ? 'Appended handwriting inline'
+        : (hasDiagram ? 'Converted handwriting/diagram' : 'Converted handwriting to text/LaTeX'),
+      false,
+      2400
+    );
   }).catch(function (err) {
     var msg = (err && err.message) ? err.message : 'Request failed';
     showStatus('OCR error: ' + msg, false, 4000);
