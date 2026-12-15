@@ -39,6 +39,12 @@
             <path d="M20 20v-7a4 4 0 0 0-4-4H4"></path>
           </svg>
         </button>
+        <button type="button" class="icon-btn" id="redo-btn" aria-label="Redo (Ctrl+Shift+Z)" title="Redo (Ctrl+Shift+Z)" disabled>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <polyline points="15 14 20 9 15 4"></polyline>
+            <path d="M4 20v-7a4 4 0 0 1 4-4h12"></path>
+          </svg>
+        </button>
         <div class="font-control-group" aria-label="Font size">
           <button type="button" class="font-btn" id="font-dec-btn" aria-label="Decrease font size (Ctrl+-)" title="Smaller text (Ctrl+-)">A-</button>
           <span class="font-size-label" id="font-size-label">18</span>
@@ -147,6 +153,7 @@
         <span class="kbd">Alt+D</span><span>Insert collapsible</span>
         <span class="kbd">Ctrl+←/→</span><span>Switch inline tab</span>
         <span class="kbd">Ctrl+Z</span><span>Undo (incl. AI)</span>
+        <span class="kbd">Ctrl+Y</span><span>Redo</span>
         <span class="kbd">Ctrl+/-</span><span>Font size</span>
       </div>
       <div class="sidebar-sync-row">
@@ -215,11 +222,11 @@
     </form>
   </div>
 
-  <script src="js/state.js?v=8"></script>
+  <script src="js/state.js?v=9"></script>
   <script src="js/blocks.js?v=13"></script>
   <script src="js/ai.js?v=9"></script>
   <script src="js/ink.js?v=24"></script>
   <script src="js/ink-ai.js?v=18"></script>
-  <script src="js/app.js?v=8"></script>
+  <script src="js/app.js?v=9"></script>
 </body>
 </html>

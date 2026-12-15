@@ -240,6 +240,7 @@ function initEvents() {
     showStatus('Added source to doc', false, 2400);
   });
   document.getElementById('undo-btn').addEventListener('click', performUndo);
+  document.getElementById('redo-btn').addEventListener('click', performRedo);
   document.getElementById('ai-status').addEventListener('click', function () {
     reopenLastEditConvo();
   });

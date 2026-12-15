@@ -664,6 +664,13 @@ function updateUndoButton() {
     var last = stack[stack.length - 1];
     btn.title = last ? ('Undo: ' + last.label + ' (Ctrl+Z)') : 'Undo (Ctrl+Z)';
   }
+  var rStack = redoStacks[doc.id] || [];
+  var redoBtn = document.getElementById('redo-btn');
+  if (redoBtn) {
+    redoBtn.disabled = rStack.length === 0;
+    var lastRedo = rStack[rStack.length - 1];
+    redoBtn.title = lastRedo ? ('Redo: ' + lastRedo.label + ' (Ctrl+Shift+Z)') : 'Redo (Ctrl+Shift+Z)';
+  }
 }
 
 /* ---------- Status Indicator ---------- */
