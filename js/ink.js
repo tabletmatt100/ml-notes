@@ -722,6 +722,27 @@ function findInteractiveButtonUnderInkPointer(clientX, clientY) {
   return (found && !found.disabled) ? found : null;
 }
 
+function findTouchClickableUnderInkPointer(clientX, clientY) {
+  var selector = 'button, a, summary, input[type="checkbox"], input[type="radio"], [role="button"]';
+  if (typeof document.elementsFromPoint === 'function') {
+    var els = document.elementsFromPoint(clientX, clientY);
+    for (var i = 0; i < els.length; i++) {
+      var el = els[i];
+      if (!el || el === inkCanvasEl) { continue; }
+      var target = el.closest ? el.closest(selector) : null;
+      if (target && !target.disabled) { return target; }
+    }
+    return null;
+  }
+  if (!inkCanvasEl) { return null; }
+  var prevPe = inkCanvasEl.style.pointerEvents;
+  inkCanvasEl.style.pointerEvents = 'none';
+  var under = document.elementFromPoint(clientX, clientY);
+  inkCanvasEl.style.pointerEvents = prevPe;
+  var found = (under && under.closest) ? under.closest(selector) : null;
+  return (found && !found.disabled) ? found : null;
+}
+
 function findQaInputUnderInkPointer(clientX, clientY) {
   var inputs = document.querySelectorAll('#editor-container .inline-qa-input');
   for (var i = 0; i < inputs.length; i++) {
@@ -796,7 +817,7 @@ function hasInkOverlappingElement(el) {
 
 function onInkPointerDown(e) {
   if (!inkModeActive) { return; }
-  /* Ignore palms/simultaneous touch; finger tap exits ink mode, finger drag scrolls */
+  /* Ignore palms/simultaneous touch; finger tap clicks interactive controls without exiting ink mode, finger drag scrolls */
   if (e.pointerType === 'touch') {
     e.preventDefault();
     if (inkDrawing || isPalmTouch(e)) { return; }
@@ -1061,7 +1082,10 @@ function onInkPointerUp(e) {
     var wasTap = e.type === 'pointerup' && !inkTouchGesture.moved && (Date.now() - inkTouchGesture.startTime < 500);
     inkTouchGesture = null;
     if (wasTap && inkModeActive) {
-      setInkMode(false);
+      var hitEl = findTouchClickableUnderInkPointer(e.clientX, e.clientY);
+      if (hitEl) {
+        hitEl.click();
+      }
     }
     return;
   }
