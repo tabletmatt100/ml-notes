@@ -5,10 +5,8 @@
 var inkModeActive = false;
 var inkVisible = true;
 var inkTool = 'pen'; /* 'pen' | 'eraser' */
-var inkWidth = 1.6; /* Base pen width (scales dynamically with stylus pressure) */
+var inkWidth = 1.5; /* Fixed uniform pen width */
 var inkColor = '#111111';
-var INK_MIN_PRESSURE = 0.05; /* Ignore native nib-graze contact below 5% pressure */
-var EINKBRO_PASSTHROUGH_POINTER_ID = 9001;
 window.__einkbroInkWidth = function () { return inkWidth; };
 var inkTouchGesture = null; /* { pointerId, startX, startY, lastY, moved, startTime } */
 var inkBarrelHoverTs = 0;
@@ -30,10 +28,9 @@ var inkEraseWrappedBlocks = [];
 var inkEraseTrail = [];
 var inkEraseTrailLen = 0;
 window.__inkLastEraseEndTs = 0;
-var inkCurrentStroke = null; /* { id, w, c, p: [...], pr?: [...] } */
+var inkCurrentStroke = null; /* { id, w, c, p: [...] } */
 var inkLastMidX = 0;
 var inkLastMidY = 0;
-var inkLastPressure = 0.5;
 var inkRedrawRaf = null;
 var inkResizeObserver = null;
 var inkInitialized = false;
@@ -48,26 +45,6 @@ function getTabInk(tab) {
 
 function round1(n) {
   return Math.round(n * 10) / 10;
-}
-
-function round2(n) {
-  return Math.round(n * 100) / 100;
-}
-
-function getPointerPressure(e) {
-  if (!e || e.pointerType === 'mouse') { return 0.5; }
-  var p = (typeof e.pressure === 'number' && isFinite(e.pressure)) ? e.pressure : 0.5;
-  if (p <= 0) { return 0; }
-  return p > 1 ? 1 : p;
-}
-
-function pressureToStrokeWidth(baseWidth, pressure) {
-  var w = baseWidth || inkWidth;
-  var p = (typeof pressure === 'number' && isFinite(pressure)) ? pressure : 0.5;
-  if (p < 0) { p = 0; }
-  else if (p > 1) { p = 1; }
-  /* Calibrated so p=0.5 equals 1.0x baseWidth (matches Boox passthrough preview without snapping) */
-  return Math.max(0.45, w * (0.30 + 1.18 * Math.pow(p, 0.75)));
 }
 
 function initPageInk() {
@@ -441,73 +418,37 @@ function appendInkEraseTrailPoint(docX, docY) {
 function drawStrokeOnCtx(stroke) {
   if (!stroke || !Array.isArray(stroke.p) || stroke.p.length < 2) { return; }
   var pts = stroke.p;
-  var prs = Array.isArray(stroke.pr) && stroke.pr.length * 2 === pts.length ? stroke.pr : null;
   var ox = inkOriginX;
-  var baseW = stroke.w || 2.2;
+  var baseW = stroke.w || 1.5;
   configureInkContext(baseW, stroke.c || '#111111');
 
   if (pts.length === 2) {
     /* Single dot tap */
-    var dotW = prs ? pressureToStrokeWidth(baseW, prs[0]) : baseW;
     inkCtx.beginPath();
-    inkCtx.arc(pts[0] + ox, pts[1], Math.max(0.6, dotW * 0.5), 0, Math.PI * 2);
+    inkCtx.arc(pts[0] + ox, pts[1], Math.max(0.8, baseW * 0.5), 0, Math.PI * 2);
     inkCtx.fill();
     return;
   }
 
+  inkCtx.beginPath();
+  inkCtx.moveTo(pts[0] + ox, pts[1]);
   if (pts.length === 4) {
-    if (prs) {
-      inkCtx.lineWidth = pressureToStrokeWidth(baseW, (prs[0] + prs[1]) * 0.5);
-    }
-    inkCtx.beginPath();
-    inkCtx.moveTo(pts[0] + ox, pts[1]);
     inkCtx.lineTo(pts[2] + ox, pts[3]);
     inkCtx.stroke();
     return;
   }
 
-  if (!prs) {
-    inkCtx.beginPath();
-    inkCtx.moveTo(pts[0] + ox, pts[1]);
-    for (var i = 2; i < pts.length - 2; i += 2) {
-      var cx = pts[i] + ox;
-      var cy = pts[i + 1];
-      var nx = pts[i + 2] + ox;
-      var ny = pts[i + 3];
-      var mx = (cx + nx) * 0.5;
-      var my = (cy + ny) * 0.5;
-      inkCtx.quadraticCurveTo(cx, cy, mx, my);
-    }
-    var lastIdx = pts.length - 2;
-    inkCtx.lineTo(pts[lastIdx] + ox, pts[lastIdx + 1]);
-    inkCtx.stroke();
-    return;
+  for (var i = 2; i < pts.length - 2; i += 2) {
+    var cx = pts[i] + ox;
+    var cy = pts[i + 1];
+    var nx = pts[i + 2] + ox;
+    var ny = pts[i + 3];
+    var mx = (cx + nx) * 0.5;
+    var my = (cy + ny) * 0.5;
+    inkCtx.quadraticCurveTo(cx, cy, mx, my);
   }
-
-  var lastMidX = pts[0] + ox;
-  var lastMidY = pts[1];
-  for (var j = 2; j < pts.length - 2; j += 2) {
-    var pIdx = j >> 1;
-    var segP = (prs[pIdx - 1] + prs[pIdx]) * 0.5;
-    var pcx = pts[j] + ox;
-    var pcy = pts[j + 1];
-    var pnx = pts[j + 2] + ox;
-    var pny = pts[j + 3];
-    var pmx = (pcx + pnx) * 0.5;
-    var pmy = (pcy + pny) * 0.5;
-    inkCtx.lineWidth = pressureToStrokeWidth(baseW, segP);
-    inkCtx.beginPath();
-    inkCtx.moveTo(lastMidX, lastMidY);
-    inkCtx.quadraticCurveTo(pcx, pcy, pmx, pmy);
-    inkCtx.stroke();
-    lastMidX = pmx;
-    lastMidY = pmy;
-  }
-  var endIdx = pts.length - 2;
-  inkCtx.lineWidth = pressureToStrokeWidth(baseW, prs[prs.length - 1]);
-  inkCtx.beginPath();
-  inkCtx.moveTo(lastMidX, lastMidY);
-  inkCtx.lineTo(pts[endIdx] + ox, pts[endIdx + 1]);
+  var lastIdx = pts.length - 2;
+  inkCtx.lineTo(pts[lastIdx] + ox, pts[lastIdx + 1]);
   inkCtx.stroke();
 }
 
@@ -660,36 +601,24 @@ function onInkPointerDown(e) {
     window.onInkStrokeStarted();
   }
 
-  var p0 = getPointerPressure(e);
-  var isNativePen = e.pointerType === 'pen' && e.pointerId !== EINKBRO_PASSTHROUGH_POINTER_ID;
-  if (isNativePen && p0 > 0 && p0 < INK_MIN_PRESSURE) {
-    inkCurrentStroke = null;
-    inkLastPressure = p0;
-    return;
-  }
-
-  startNewInkStroke(pt, p0);
+  startNewInkStroke(pt);
 }
 
-function startNewInkStroke(pt, pressure) {
-  var p = round2(pressure > 0 ? pressure : 0.5);
+function startNewInkStroke(pt) {
   inkCurrentStroke = {
     id: uid('sk'),
     w: inkWidth,
     c: inkColor,
     ts: Date.now(),
-    p: [pt.x, pt.y],
-    pr: [p]
+    p: [pt.x, pt.y]
   };
   inkLastMidX = pt.cx;
   inkLastMidY = pt.cy;
-  inkLastPressure = p;
 
   /* Draw initial dot immediately for crisp feedback */
-  var dotW = pressureToStrokeWidth(inkWidth, p);
-  configureInkContext(dotW, inkColor);
+  configureInkContext(inkWidth, inkColor);
   inkCtx.beginPath();
-  inkCtx.arc(pt.cx, pt.cy, Math.max(0.6, dotW * 0.45), 0, Math.PI * 2);
+  inkCtx.arc(pt.cx, pt.cy, Math.max(0.8, inkWidth * 0.45), 0, Math.PI * 2);
   inkCtx.fill();
 }
 
@@ -763,34 +692,17 @@ function onInkPointerMove(e) {
     return;
   }
 
+  if (!inkCurrentStroke) { return; }
+  configureInkContext(inkCurrentStroke.w, inkCurrentStroke.c);
+
+  var pts = inkCurrentStroke.p;
   for (var i = 0; i < events.length; i++) {
-    var ev = events[i];
-    var rawP = getPointerPressure(ev);
-    var isNativeMovePen = ev.pointerType === 'pen' && ev.pointerId !== EINKBRO_PASSTHROUGH_POINTER_ID;
-    if (isNativeMovePen && rawP > 0 && rawP < INK_MIN_PRESSURE) {
-      if (inkCurrentStroke) {
-        commitCurrentInkStroke();
-      }
-      inkLastPressure = rawP;
-      continue;
-    }
-
-    var pt = getInkDocPoint(ev);
-    if (!inkCurrentStroke) {
-      startNewInkStroke(pt, rawP);
-      continue;
-    }
-
-    var pts = inkCurrentStroke.p;
+    var pt = getInkDocPoint(events[i]);
     var prevX = pts[pts.length - 2];
     var prevY = pts[pts.length - 1];
     var dx = pt.x - prevX;
     var dy = pt.y - prevY;
     if (dx * dx + dy * dy < 1.44) { continue; } /* skip sub-1.2px jitter */
-
-    var smoothP = round2(inkLastPressure * 0.35 + (rawP > 0 ? rawP : inkLastPressure) * 0.65);
-    var segW = pressureToStrokeWidth(inkCurrentStroke.w, (inkLastPressure + smoothP) * 0.5);
-    configureInkContext(segW, inkCurrentStroke.c);
 
     var prevCx = prevX + inkOriginX;
     var prevCy = prevY;
@@ -804,11 +716,7 @@ function onInkPointerMove(e) {
 
     inkLastMidX = midX;
     inkLastMidY = midY;
-    inkLastPressure = smoothP;
     pts.push(pt.x, pt.y);
-    if (inkCurrentStroke.pr) {
-      inkCurrentStroke.pr.push(smoothP);
-    }
   }
 }
 
@@ -818,13 +726,7 @@ function commitCurrentInkStroke() {
   if (pts.length >= 4) {
     var lastCx = pts[pts.length - 2] + inkOriginX;
     var lastCy = pts[pts.length - 1];
-    var endP = (inkCurrentStroke.pr && inkCurrentStroke.pr.length)
-      ? inkCurrentStroke.pr[inkCurrentStroke.pr.length - 1]
-      : 0.5;
-    var endW = inkCurrentStroke.pr
-      ? pressureToStrokeWidth(inkCurrentStroke.w, endP)
-      : inkCurrentStroke.w;
-    configureInkContext(endW, inkCurrentStroke.c);
+    configureInkContext(inkCurrentStroke.w, inkCurrentStroke.c);
     inkCtx.beginPath();
     inkCtx.moveTo(inkLastMidX, inkLastMidY);
     inkCtx.lineTo(lastCx, lastCy);
@@ -1366,7 +1268,6 @@ function initInkDebugHud() {
     }
     pushLine(
       e.type + ' t=' + e.pointerType +
-      ' p=' + round2(getPointerPressure(e)) +
       ' btn=' + e.button + ' btns=' + e.buttons +
       ' er=' + (isHardwareEraser(e) ? 1 : 0) + extra
     );
