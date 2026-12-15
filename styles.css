@@ -1709,10 +1709,10 @@ a.source-item-title:hover {
 .inline-qa-input.is-ink-expanded {
   position: relative;
   z-index: 20;
-  margin-top: -56px;
-  margin-bottom: -56px;
-  min-height: 150px;
-  height: 150px !important;
+  margin-top: 0;
+  margin-bottom: var(--ink-expand-mb, -112px);
+  min-height: var(--ink-expand-h, 150px);
+  height: var(--ink-expand-h, 150px) !important;
   max-height: none;
   background: var(--bg);
   border-width: 1.5px;

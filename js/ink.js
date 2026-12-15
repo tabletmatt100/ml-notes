@@ -80,7 +80,7 @@ function initPageInk() {
   if (scrollEl) {
     scrollEl.addEventListener('pointerdown', function (e) {
       if (inkModeActive || !isStylusPointer(e)) { return; }
-      if (e.target && e.target.closest && e.target.closest('button, a, summary, select, .qa-input, .block-action-btn, .ink-circle-controls')) {
+      if (e.target && e.target.closest && e.target.closest(INK_CLICKABLE_UI_SELECTOR + ', .block-action-btn')) {
         return;
       }
       e.preventDefault();
@@ -704,15 +704,18 @@ function getInkDocPoint(e) {
   };
 }
 
-function findInteractiveButtonUnderInkPointer(clientX, clientY) {
-  var selector = '.qa-close, .gemini-close-btn, .qa-prev, .qa-next, .qa-popout, .qa-backend, .qa-search, .gemini-backend-btn, .gemini-search-btn';
+var INK_CLICKABLE_UI_SELECTOR = 'button, a, summary, select, input[type="checkbox"], input[type="radio"], input[type="button"], input[type="submit"], input[type="reset"], input[type="range"], [role="button"], [role="tab"], [role="switch"], [role="checkbox"], [role="radio"], .ink-circle-controls';
+
+function findInteractiveControlUnderInkPointer(clientX, clientY, includeDisabled) {
   if (typeof document.elementsFromPoint === 'function') {
     var els = document.elementsFromPoint(clientX, clientY);
     for (var i = 0; i < els.length; i++) {
       var el = els[i];
       if (!el || el === inkCanvasEl) { continue; }
-      var btn = el.closest ? el.closest(selector) : null;
-      if (btn && !btn.disabled) { return btn; }
+      var target = el.closest ? el.closest(INK_CLICKABLE_UI_SELECTOR) : null;
+      if (target && (includeDisabled || (!target.disabled && target.getAttribute('aria-disabled') !== 'true'))) {
+        return target;
+      }
     }
     return null;
   }
@@ -721,29 +724,24 @@ function findInteractiveButtonUnderInkPointer(clientX, clientY) {
   inkCanvasEl.style.pointerEvents = 'none';
   var under = document.elementFromPoint(clientX, clientY);
   inkCanvasEl.style.pointerEvents = prevPe;
-  var found = (under && under.closest) ? under.closest(selector) : null;
-  return (found && !found.disabled) ? found : null;
+  var found = (under && under.closest) ? under.closest(INK_CLICKABLE_UI_SELECTOR) : null;
+  if (!found) { return null; }
+  return (includeDisabled || (!found.disabled && found.getAttribute('aria-disabled') !== 'true')) ? found : null;
 }
 
 function findTouchClickableUnderInkPointer(clientX, clientY) {
-  var selector = 'button, a, summary, input[type="checkbox"], input[type="radio"], [role="button"]';
-  if (typeof document.elementsFromPoint === 'function') {
-    var els = document.elementsFromPoint(clientX, clientY);
-    for (var i = 0; i < els.length; i++) {
-      var el = els[i];
-      if (!el || el === inkCanvasEl) { continue; }
-      var target = el.closest ? el.closest(selector) : null;
-      if (target && !target.disabled) { return target; }
+  return findInteractiveControlUnderInkPointer(clientX, clientY, false);
+}
+
+function triggerInteractiveControlFromInk(ctrl) {
+  if (!ctrl || ctrl.disabled || ctrl.getAttribute('aria-disabled') === 'true') { return; }
+  if (ctrl.tagName === 'SELECT') {
+    ctrl.focus();
+    if (typeof ctrl.showPicker === 'function') {
+      try { ctrl.showPicker(); return; } catch (err) {}
     }
-    return null;
   }
-  if (!inkCanvasEl) { return null; }
-  var prevPe = inkCanvasEl.style.pointerEvents;
-  inkCanvasEl.style.pointerEvents = 'none';
-  var under = document.elementFromPoint(clientX, clientY);
-  inkCanvasEl.style.pointerEvents = prevPe;
-  var found = (under && under.closest) ? under.closest(selector) : null;
-  return (found && !found.disabled) ? found : null;
+  ctrl.click();
 }
 
 function findQaBlockUnderInkPointer(clientX, clientY) {
@@ -784,6 +782,10 @@ function expandQaInputForInk(inputEl) {
     return;
   }
   collapseExpandedQaInputForInk();
+  var baseH = Math.round(inputEl.getBoundingClientRect().height) || 38;
+  var expandedH = Math.max(150, baseH + 112);
+  inputEl.style.setProperty('--ink-expand-h', expandedH + 'px');
+  inputEl.style.setProperty('--ink-expand-mb', (baseH - expandedH) + 'px');
   inputEl.classList.add('is-ink-expanded');
   var qaBlock = inputEl.closest ? inputEl.closest('.block-qa') : null;
   if (qaBlock) {
@@ -795,6 +797,8 @@ function expandQaInputForInk(inputEl) {
 function collapseExpandedQaInputForInk() {
   if (inkExpandedQaInputEl) {
     inkExpandedQaInputEl.classList.remove('is-ink-expanded');
+    inkExpandedQaInputEl.style.removeProperty('--ink-expand-h');
+    inkExpandedQaInputEl.style.removeProperty('--ink-expand-mb');
     var qaBlock = inkExpandedQaInputEl.closest ? inkExpandedQaInputEl.closest('.block-qa') : null;
     if (qaBlock) {
       qaBlock.classList.remove('has-ink-expanded-input');
@@ -803,6 +807,8 @@ function collapseExpandedQaInputForInk() {
   }
   document.querySelectorAll('.inline-qa-input.is-ink-expanded').forEach(function (el) {
     el.classList.remove('is-ink-expanded');
+    el.style.removeProperty('--ink-expand-h');
+    el.style.removeProperty('--ink-expand-mb');
   });
   document.querySelectorAll('.block-qa.has-ink-expanded-input').forEach(function (el) {
     el.classList.remove('has-ink-expanded-input');
@@ -861,14 +867,14 @@ function onInkPointerDown(e) {
   if (isStylusPointer(e)) {
     inkTouchGesture = null;
   }
-  /* Allow tapping Gemini/QA window controls (close x, prev/next, popout, backend) with stylus even in writing mode */
+  /* Allow tapping any UI control (buttons, links, summaries, tabs, checkboxes, etc.) with stylus in ink mode */
   var recentBarrelHoverCheck = isStylusPointer(e) && (Date.now() - inkBarrelHoverTs < 250);
-  if (inkTool !== 'eraser' && !isHardwareEraser(e) && !recentBarrelHoverCheck) {
-    var hitBtn = findInteractiveButtonUnderInkPointer(e.clientX, e.clientY);
-    if (hitBtn) {
+  if (!isHardwareEraser(e) && !recentBarrelHoverCheck) {
+    var hitCtrl = findInteractiveControlUnderInkPointer(e.clientX, e.clientY, true);
+    if (hitCtrl && (inkTool !== 'eraser' || !hasInkOverlappingElement(hitCtrl))) {
       e.preventDefault();
       e.stopPropagation();
-      hitBtn.click();
+      triggerInteractiveControlFromInk(hitCtrl);
       return;
     }
   }
