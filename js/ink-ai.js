@@ -328,31 +328,34 @@ function looksLikePunctuationStem(stemStroke, stemBox) {
   if (pts.length < 4) { return false; }
 
   /* Must be tall enough to be a ? or ! stem, and not a wide word/bar */
-  if (stemBox.height < 12) { return false; }
-  if (stemBox.width > Math.max(stemBox.height * 1.15, 24)) { return false; }
+  if (stemBox.height < 9) { return false; }
+  if (stemBox.width > Math.max(stemBox.height * 1.45, 28)) { return false; }
 
   var startX = pts[0];
   var startY = pts[1];
   var endX = pts[pts.length - 2];
   var endY = pts[pts.length - 1];
 
-  /* Both ? and ! are drawn top-to-bottom: start in upper half, end in lower third */
-  if (endY <= startY + stemBox.height * 0.25) { return false; }
-  if (startY > stemBox.minY + stemBox.height * 0.48) { return false; }
-  if (endY < stemBox.maxY - stemBox.height * 0.35) { return false; }
+  /* Both ? and ! end in the lower ~40% and are not drawn bottom-to-top.
+     Allow ? hooks that start mid-left and arch up before descending. */
+  if (endY < stemBox.maxY - stemBox.height * 0.38) { return false; }
+  if (startY > stemBox.maxY - stemBox.height * 0.22) { return false; }
+  var hasTopArch = (stemBox.minY < startY - stemBox.height * 0.12);
+  if (!hasTopArch && endY <= startY + stemBox.height * 0.16) { return false; }
+  if (hasTopArch && endY <= startY) { return false; }
 
   var pathLen = getStrokePathLength(stemStroke);
   var chordLen = Math.hypot(endX - startX, endY - startY);
 
   /* Reject complex multi-letter/cursive scribbles */
-  if (pathLen > (stemBox.width + stemBox.height) * 2.6) { return false; }
+  if (pathLen > (stemBox.width + stemBox.height) * 3.0) { return false; }
 
   /* Case A: Vertical/slanted '!' stem (or very narrow fast '?') */
   if (stemBox.width <= Math.max(10, stemBox.height * 0.48)) {
-    return pathLen <= Math.max(chordLen * 1.85, stemBox.height * 2.0);
+    return pathLen <= Math.max(chordLen * 2.0, stemBox.height * 2.2);
   }
 
-  /* Case B: Curved '?' hook: bulges rightward in upper 75% and ends to the left of maxX */
+  /* Case B: Curved '?' hook: bulges rightward in upper 85% */
   var maxX = -Infinity;
   var maxXY = stemBox.maxY;
   for (var i = 0; i < pts.length; i += 2) {
@@ -361,8 +364,7 @@ function looksLikePunctuationStem(stemStroke, stemBox) {
       maxXY = pts[i + 1];
     }
   }
-  if (maxXY > stemBox.minY + stemBox.height * 0.75) { return false; }
-  if (endX > stemBox.maxX - stemBox.width * 0.12) { return false; }
+  if (maxXY > stemBox.minY + stemBox.height * 0.85) { return false; }
 
   return true;
 }
@@ -373,7 +375,7 @@ function isDotUnderStem(dotStroke, stemStroke) {
   /* Dot must be drawn shortly after its stem */
   if (dotStroke.ts && stemStroke.ts) {
     var dt = dotStroke.ts - stemStroke.ts;
-    if (dt < 0 || dt > 1800) { return false; }
+    if (dt < 0 || dt > 3000) { return false; }
   }
 
   var dotBox = getStrokeBBox(dotStroke);
@@ -382,28 +384,29 @@ function isDotUnderStem(dotStroke, stemStroke) {
   if (!looksLikePunctuationStem(stemStroke, stemBox)) { return false; }
 
   /* Dot must be genuinely small (rejects lowercase letters, crossbars, subscripts) */
-  var maxDotDim = Math.max(9, Math.min(13, stemBox.height * 0.42));
+  var maxDotDim = Math.max(12, Math.min(18, stemBox.height * 0.55));
   if (dotBox.width > maxDotDim || dotBox.height > maxDotDim) { return false; }
-  if (getStrokePathLength(dotStroke) > 28) { return false; }
+  if (getStrokePathLength(dotStroke) > 42) { return false; }
 
   /* Dot must sit clearly below the bottom of the stem (not overlapping the middle or on the next line) */
   if (dotBox.cy <= stemBox.cy) { return false; }
-  var minYAllowed = stemBox.maxY - Math.max(4, stemBox.height * 0.12);
-  var maxYAllowed = stemBox.maxY + Math.max(24, stemBox.height * 0.65);
+  var minYAllowed = stemBox.maxY - Math.max(6, stemBox.height * 0.22);
+  var maxYAllowed = stemBox.maxY + Math.max(30, stemBox.height * 0.85);
   if (dotBox.minY < minYAllowed || dotBox.minY > maxYAllowed) { return false; }
 
-  /* Reject a normal period "." sitting to the right of a letter at the baseline */
-  if (dotBox.cx > stemBox.maxX + 6 && dotBox.cy <= stemBox.maxY + 4) { return false; }
+  /* Reject a normal period "." sitting far to the right of a letter at the baseline */
+  if (dotBox.cx > stemBox.maxX + 10 && dotBox.cy <= stemBox.maxY + 4) { return false; }
 
-  /* Dot must align horizontally under the bottom tip / end of the stem */
+  /* Dot must align horizontally under the bottom tip / end / center of the stem */
   var pts = Array.isArray(stemStroke.p) ? stemStroke.p : [];
   var endX = pts.length >= 2 ? pts[pts.length - 2] : stemBox.cx;
   var bottomX = getStrokeBottomTipX(stemStroke);
   var dx = Math.min(
     Math.abs(dotBox.cx - endX),
-    Math.abs(dotBox.cx - bottomX)
+    Math.abs(dotBox.cx - bottomX),
+    Math.abs(dotBox.cx - stemBox.cx)
   );
-  var maxDx = Math.max(12, Math.min(22, stemBox.height * 0.45));
+  var maxDx = Math.max(16, Math.min(30, stemBox.height * 0.65));
   return dx <= maxDx;
 }
 
@@ -414,8 +417,8 @@ function findPunctuationPair(strokes, lastStroke) {
   var lastIdx = strokes.lastIndexOf(lastStroke);
   if (lastIdx <= 0) { return null; }
 
-  /* Only check the 2 immediately preceding strokes (standard stem-then-dot for ? or !) */
-  var startIdx = Math.max(0, lastIdx - 2);
+  /* Check up to 3 immediately preceding strokes (standard stem-then-dot for ? or !) */
+  var startIdx = Math.max(0, lastIdx - 3);
   for (var i = lastIdx - 1; i >= startIdx; i--) {
     if (isDotUnderStem(lastStroke, strokes[i])) {
       return { stem: strokes[i], dot: lastStroke };
@@ -438,42 +441,49 @@ function looksLikeQuestionMarkPair(qPair) {
   var chordLen = Math.hypot(pts[pts.length - 2] - pts[0], pts[pts.length - 1] - pts[1]);
   var pathLen = getStrokePathLength(stem);
   /* Reject purely straight narrow '!' stems while accepting normal and narrow '?' hooks */
-  if (stemBox.width < Math.max(5.5, stemBox.height * 0.20) && pathLen <= chordLen * 1.12) {
+  if (stemBox.width < Math.max(4.5, stemBox.height * 0.18) && pathLen <= chordLen * 1.08) {
     return false;
   }
   return true;
 }
 
-function looksLikeUnderlineStroke(stroke, allStrokes, tab) {
+function looksLikeUnderlineStroke(stroke, allStrokes, tab, lenient) {
   if (!stroke || !Array.isArray(stroke.p) || stroke.p.length < 4) {
     return false;
   }
   var pts = stroke.p;
   var bbox = getStrokeBBox(stroke);
-  if (bbox.width < 22) { return false; }
-  if (bbox.height > Math.max(24, bbox.width * 0.28) || bbox.height > 42) {
+  var minW = lenient ? 14 : 20;
+  var maxH = lenient ? 58 : 48;
+  var maxRatio = lenient ? 0.42 : 0.34;
+  var minAspect = lenient ? 1.5 : 1.9;
+  var minSpan = lenient ? 0.58 : 0.65;
+  var maxPathRatio = lenient ? 2.2 : 1.65;
+
+  if (bbox.width < minW) { return false; }
+  if (bbox.height > Math.max(lenient ? 30 : 26, bbox.width * maxRatio) || bbox.height > maxH) {
     return false;
   }
-  if (bbox.width < Math.max(22, bbox.height * 2.2)) {
+  if (bbox.width < Math.max(minW, bbox.height * minAspect)) {
     return false;
   }
 
   var startX = pts[0];
   var endX = pts[pts.length - 2];
-  if (Math.abs(endX - startX) < bbox.width * 0.70) {
+  if (Math.abs(endX - startX) < bbox.width * minSpan) {
     return false;
   }
   var pathLen = getStrokePathLength(stroke);
-  if (pathLen > bbox.width * 1.48) {
+  if (pathLen > bbox.width * maxPathRatio) {
     return false;
   }
 
   /* Must have typed content, AI response, or handwritten ink directly above (or overlapping) it */
   var aboveBand = {
-    minX: bbox.minX - 8,
-    maxX: bbox.maxX + 8,
-    minY: bbox.minY - 52,
-    maxY: bbox.maxY + 6
+    minX: bbox.minX - 10,
+    maxX: bbox.maxX + 10,
+    minY: bbox.minY - 56,
+    maxY: bbox.maxY + 10
   };
   var blockRects = getDomBlockInkRects(tab);
   for (var k = 0; k < blockRects.length; k++) {
@@ -525,7 +535,7 @@ function findUnderlineGroup(strokes, seedUnderline, tab, excludeList) {
   for (var i = 0; i < strokes.length; i++) {
     var st = strokes[i];
     if (!st || (st.id && excludeSet[st.id])) { continue; }
-    if (st === seedUnderline || looksLikeUnderlineStroke(st, strokes, tab)) {
+    if (st === seedUnderline || looksLikeUnderlineStroke(st, strokes, tab, true)) {
       var sb = getStrokeBBox(st);
       candidates.push({
         stroke: st,
@@ -608,14 +618,28 @@ function findMarkedTargetForQuestion(strokes, qPair, tab) {
     return null;
   }
   var qBox = getClusterBBox([qPair.stem, qPair.dot]);
+  var qTs = qPair.stem.ts || qPair.dot.ts || 0;
   var best = null;
+
+  function isNearQuestion(sb, stTs) {
+    if (boxesOverlapExpanded(qBox, sb, 140, 95)) {
+      return true;
+    }
+    /* Also allow writing '?' in the margin on the same line/band as a recent mark */
+    var recent = (!qTs || !stTs || Math.abs(qTs - stTs) <= 30000);
+    if (recent && boxesOverlapExpanded(qBox, sb, 340, 52)) {
+      return true;
+    }
+    return false;
+  }
 
   for (var i = strokes.length - 1; i >= 0; i--) {
     var st = strokes[i];
     if (!st || st === qPair.stem || st === qPair.dot) { continue; }
     var sb = getStrokeBBox(st);
+    if (!isNearQuestion(sb, st.ts || 0)) { continue; }
 
-    if (boxesOverlapExpanded(qBox, sb, 100, 72) && looksLikeCircleStroke(st, strokes, tab)) {
+    if (looksLikeCircleStroke(st, strokes, tab, true)) {
       var enclosed = getEnclosedInkStrokes(st, strokes);
       var exList = [st].concat(enclosed);
       if (!hasRecentQuestionWordsLeftOf(strokes, qPair, exList, st.ts || 0)) {
@@ -624,7 +648,7 @@ function findMarkedTargetForQuestion(strokes, qPair, tab) {
       }
     }
 
-    if (boxesOverlapExpanded(qBox, sb, 95, 68) && looksLikeUnderlineStroke(st, strokes, tab)) {
+    if (looksLikeUnderlineStroke(st, strokes, tab, true)) {
       var uGroup = findUnderlineGroup(strokes, st, tab, [qPair.stem, qPair.dot]);
       var maxUTs = 0;
       for (var u = 0; u < uGroup.length; u++) {
@@ -663,30 +687,37 @@ function getEnclosedInkStrokes(circleStroke, allStrokes) {
   return out;
 }
 
-function looksLikeCircleStroke(stroke, allStrokes, tab) {
-  if (!stroke || !Array.isArray(stroke.p) || stroke.p.length < 12) {
+function looksLikeCircleStroke(stroke, allStrokes, tab, lenient) {
+  if (!stroke || !Array.isArray(stroke.p) || stroke.p.length < (lenient ? 10 : 12)) {
     return false;
   }
   var pts = stroke.p;
   var bbox = getStrokeBBox(stroke);
   /* Reject tiny letters like o/0/a/e while allowing circles around a symbol, word, or line */
-  if (bbox.width < 24 || bbox.height < 16) { return false; }
-  if (bbox.width * bbox.height < 480) { return false; }
+  var minW = lenient ? 14 : 24;
+  var minH = lenient ? 12 : 16;
+  var minArea = lenient ? 220 : 480;
+  var maxAspect = lenient ? 20 : 14;
+  if (bbox.width < minW || bbox.height < minH) { return false; }
+  if (bbox.width * bbox.height < minArea) { return false; }
   var aspect = Math.max(bbox.width, bbox.height) / Math.max(1, Math.min(bbox.width, bbox.height));
-  if (aspect > 10) { return false; }
+  if (aspect > maxAspect) { return false; }
 
   var numPts = pts.length >> 1;
   var pathLen = 0;
   var totalSignedAngle = 0;
   var totalAbsAngle = 0;
-  var prevAngle = Math.atan2(pts[1] - bbox.cy, pts[0] - bbox.cx);
+  /* Normalize to unit ellipse so wide single-line ovals have clean aspect-invariant winding */
+  var rx = Math.max(1, bbox.width * 0.5);
+  var ry = Math.max(1, bbox.height * 0.5);
+  var prevAngle = Math.atan2((pts[1] - bbox.cy) / ry, (pts[0] - bbox.cx) / rx);
 
   for (var i = 2; i < pts.length; i += 2) {
     var dx = pts[i] - pts[i - 2];
     var dy = pts[i + 1] - pts[i - 1];
     pathLen += Math.sqrt(dx * dx + dy * dy);
 
-    var ang = Math.atan2(pts[i + 1] - bbox.cy, pts[i] - bbox.cx);
+    var ang = Math.atan2((pts[i + 1] - bbox.cy) / ry, (pts[i] - bbox.cx) / rx);
     var dAng = ang - prevAngle;
     while (dAng > Math.PI) { dAng -= Math.PI * 2; }
     while (dAng < -Math.PI) { dAng += Math.PI * 2; }
@@ -697,13 +728,17 @@ function looksLikeCircleStroke(stroke, allStrokes, tab) {
 
   /* Path length should be roughly ellipse perimeter (not a straight line or dense scribble) */
   var boxPerim = 2 * (bbox.width + bbox.height);
-  if (pathLen < boxPerim * 0.52 || pathLen > boxPerim * 1.95) {
+  var minPerimRatio = lenient ? 0.42 : 0.50;
+  var maxPerimRatio = lenient ? 2.3 : 2.0;
+  if (pathLen < boxPerim * minPerimRatio || pathLen > boxPerim * maxPerimRatio) {
     return false;
   }
 
-  /* Must sweep at least ~225 deg predominantly in one rotational direction */
+  /* Must sweep predominantly in one rotational direction */
   var absWinding = Math.abs(totalSignedAngle);
-  if (absWinding < 3.9 || totalAbsAngle <= 0 || (absWinding / totalAbsAngle) < 0.68) {
+  var minWinding = lenient ? 3.2 : 3.9;
+  var minMono = lenient ? 0.56 : 0.68;
+  if (absWinding < minWinding || totalAbsAngle <= 0 || (absWinding / totalAbsAngle) < minMono) {
     return false;
   }
 
@@ -721,17 +756,18 @@ function looksLikeCircleStroke(stroke, allStrokes, tab) {
     }
   }
   var diag = Math.sqrt(bbox.width * bbox.width + bbox.height * bbox.height);
-  var closeLimit = Math.max(28, diag * 0.42);
+  var closeLimit = Math.max(lenient ? 36 : 28, diag * (lenient ? 0.52 : 0.42));
   if (Math.sqrt(minCloseSq) > closeLimit) {
     return false;
   }
 
-  /* Must actually enclose or overlap either a non-empty typed block or another ink stroke */
+  /* Must actually enclose or overlap either a non-empty typed/AI block or another ink stroke */
   var overlapsContent = false;
+  var pad = lenient ? 14 : 8;
   var blockRects = getDomBlockInkRects(tab);
   for (var k = 0; k < blockRects.length; k++) {
     var br = blockRects[k];
-    if (br.text && br.text.trim() && boxesOverlapExpanded(bbox, br, 8, 8)) {
+    if (br.text && br.text.trim() && boxesOverlapExpanded(bbox, br, pad, pad)) {
       overlapsContent = true;
       break;
     }
@@ -741,7 +777,7 @@ function looksLikeCircleStroke(stroke, allStrokes, tab) {
       var st = allStrokes[s];
       if (!st || st === stroke || (stroke.id && st.id === stroke.id)) { continue; }
       var sb = getStrokeBBox(st);
-      if (boxesOverlapExpanded(bbox, sb, 4, 4)) {
+      if (boxesOverlapExpanded(bbox, sb, 6, 6)) {
         overlapsContent = true;
         break;
       }
@@ -915,7 +951,7 @@ function extractMarkedDomContent(target, tab) {
   var container = document.getElementById('editor-container');
   var refCanvas = document.getElementById('page-ink-canvas');
   if (!container || !target || !Array.isArray(target.strokes) || target.strokes.length === 0) {
-    return { snippet: '', blockIds: [], anchorBlockId: '', hitsQa: false };
+    return { snippet: '', blockIds: [], anchorBlockId: '', hitsQa: false, qaContext: '' };
   }
   var baseLeft = refCanvas
     ? (refCanvas.getBoundingClientRect().left + (typeof inkOriginX === 'number' ? inkOriginX : 0))
@@ -931,9 +967,9 @@ function extractMarkedDomContent(target, tab) {
       hitBands.push({
         minX: baseLeft + ub.minX - 6,
         maxX: baseLeft + ub.maxX + 6,
-        minY: baseTop + ub.minY - 36,
-        maxY: baseTop + ub.maxY + 4,
-        tallMinY: baseTop + ub.minY - 56
+        minY: baseTop + ub.minY - 22,
+        maxY: baseTop + ub.maxY + 6,
+        tallMinY: baseTop + ub.minY - 48
       });
     }
   } else {
@@ -982,11 +1018,18 @@ function extractMarkedDomContent(target, tab) {
   var blockIds = [];
   var anchorBlockId = '';
   var hitsQa = false;
+  var qaContexts = [];
   var bestDist = Infinity;
   var targetClientBottom = overallMaxY;
   var range = document.createRange ? document.createRange() : null;
 
-  function extractWordsFromRoot(rootEl, useTall) {
+  function rectInsideClip(r, clipRect) {
+    if (!clipRect) { return true; }
+    return r.bottom > clipRect.top && r.top < clipRect.bottom &&
+           r.right > clipRect.left && r.left < clipRect.right;
+  }
+
+  function extractWordsFromRoot(rootEl, useTall, clipRect) {
     var words = [];
     var walkNode = function (node) {
       if (!node) { return; }
@@ -999,7 +1042,8 @@ function extractMarkedDomContent(target, tab) {
           return;
         }
         if (node.classList.contains('katex-display') || node.classList.contains('katex')) {
-          if (rectHitsAnyBand(node.getBoundingClientRect(), useTall)) {
+          var kr = node.getBoundingClientRect();
+          if (rectInsideClip(kr, clipRect) && rectHitsAnyBand(kr, useTall)) {
             var ann = node.querySelector('annotation[encoding="application/x-tex"]');
             var tex = ann ? ann.textContent.trim() : (node.textContent || '').trim();
             if (tex) { words.push('$' + tex + '$'); }
@@ -1018,7 +1062,8 @@ function extractMarkedDomContent(target, tab) {
           try {
             range.setStart(node, m.index);
             range.setEnd(node, m.index + m[0].length);
-            if (rectHitsAnyBand(range.getBoundingClientRect(), useTall)) {
+            var wr = range.getBoundingClientRect();
+            if (rectInsideClip(wr, clipRect) && rectHitsAnyBand(wr, useTall)) {
               words.push(m[0]);
             }
           } catch (err) {}
@@ -1073,17 +1118,19 @@ function extractMarkedDomContent(target, tab) {
     if (blk.type === 'qa') {
       hitsQa = true;
       var msgBox = el.querySelector('.gemini-ask-messages');
-      var qaWords = msgBox ? extractWordsFromRoot(msgBox, false) : [];
+      var clipRect = msgBox ? msgBox.getBoundingClientRect() : null;
+      var qaWords = msgBox ? extractWordsFromRoot(msgBox, false, clipRect) : [];
       if (qaWords.length === 0 && msgBox && target.kind === 'underline') {
-        qaWords = extractWordsFromRoot(msgBox, true);
+        qaWords = extractWordsFromRoot(msgBox, true, clipRect);
       }
+      var qaFull = getBlockPlainPreview(blk);
+      if (qaFull) { qaContexts.push(qaFull); }
       if (qaWords.length > 0) {
         blockIds.push(bid);
         parts.push(qaWords.join(' '));
       } else {
         blockIds.push(bid);
-        var qaPrev = getBlockPlainPreview(blk);
-        if (qaPrev) { parts.push(qaPrev.slice(0, 400)); }
+        if (qaFull) { parts.push(qaFull.slice(0, 400)); }
       }
       continue;
     }
@@ -1099,7 +1146,8 @@ function extractMarkedDomContent(target, tab) {
     snippet: parts.join('\n').trim(),
     blockIds: blockIds,
     anchorBlockId: anchorBlockId,
-    hitsQa: hitsQa
+    hitsQa: hitsQa,
+    qaContext: qaContexts.join('\n---\n').trim()
   };
 }
 
@@ -1970,7 +2018,7 @@ function buildInkMarkedExplainSystemPrompt(kind) {
   var markNoun = kind === 'underline' ? 'underlined' : 'circled';
   return [
     'You are an AI study assistant embedded in an E-ink ML learning notetaker (ml-notes).',
-    'The user ' + markDesc + ' (a typed word, phrase, equation, AI response passage, or handwritten note) to ask you to explain it further in the context of their notes.',
+    'The user ' + markDesc + ' (a typed word, phrase, equation, AI response passage, or handwritten note) to ask you to explain it more clearly in the context of their notes.',
     'You are given an image showing the ' + markNoun + ' region (gray document blocks with [b-xxx] IDs, any handwritten notes, and the bold black ' + (kind === 'underline' ? 'underline(s)' : 'circle') + ' + "?"), the extracted DOM text/LaTeX (if typed or from an AI response), and the full text of the active tab.',
     '',
     'OUTPUT STRICT JSON ONLY (no markdown fences, no commentary outside JSON):',
@@ -1978,15 +2026,16 @@ function buildInkMarkedExplainSystemPrompt(kind) {
     '  "action": "explain",',
     '  "topic": "Short 2-8 word label of what was ' + markNoun + ' (using $...$ for math)",',
     '  "anchorBlockId": "b-...",',
-    '  "answer": "Clear, direct deeper explanation in plain English with $...$ / $$...$$ LaTeX. Give the intuition, why it matters here, and a brief concrete example or breakdown if helpful. Keep it concise and easy to scan on E-ink."',
+    '  "answer": "Clear, direct, easier-to-understand explanation in plain English with $...$ / $$...$$ LaTeX. Give the core intuition, why it matters here, and a brief concrete example or step-by-step breakdown if helpful. Keep it concise and easy to scan on E-ink."',
     '}',
     '',
     'If there does not appear to be anything meaningful to explain, return strictly:',
     '{"action": "none"}',
     '',
     'RULES:',
-    '- Prioritize the exact ' + markNoun + ' snippet / handwritten ink rather than summarizing the entire page.',
-    '- Use the surrounding tab notes as context so your explanation connects directly to what the user is studying.',
+    '- When "Extracted typed/AI-response text/LaTeX" is provided, treat it as the authoritative exact passage the user ' + markNoun + ' (the gray text layout in the preview PNG is only approximate, especially for AI response blocks).',
+    '- Prioritize explaining that exact ' + markNoun + ' phrase/concept more clearly rather than summarizing the entire page or repeating the original wording.',
+    '- Use the surrounding AI response and tab notes as context so your explanation connects directly to what the user is studying.',
     '- Escape all LaTeX backslashes properly for valid JSON (e.g. "\\\\frac{1}{\\\\sqrt{d_k}}", "\\\\theta").'
   ].join('\n');
 }
@@ -2010,15 +2059,21 @@ function runInkAiOnMarkedExplain(doc, tab, target, qPair) {
   var suggestedAnchor = domInfo.anchorBlockId || ctx.anchorBlockId;
   var isUnderline = target.kind === 'underline';
 
-  var userText = [
+  var userLines = [
     docText,
     '',
     isUnderline ? '=== UNDERLINED REGION + ? CONTEXT ===' : '=== CIRCLED REGION + ? CONTEXT ===',
-    'Extracted typed/AI-response text/LaTeX: ' + (domInfo.snippet ? domInfo.snippet : '(none — likely handwritten ink)'),
+    'Extracted typed/AI-response text/LaTeX: ' + (domInfo.snippet ? domInfo.snippet : '(none — likely handwritten ink)')
+  ];
+  if (domInfo.hitsQa && domInfo.qaContext) {
+    userLines.push('Full AI response block being marked:\n' + domInfo.qaContext.slice(0, 3000));
+  }
+  userLines.push(
     'Overlapping block IDs: ' + (domInfo.blockIds.length ? domInfo.blockIds.join(', ') : (ctx.overlappingBlockIds.length ? ctx.overlappingBlockIds.join(', ') : '(none)')),
     'Suggested anchorBlockId: ' + (suggestedAnchor || '(none)'),
-    'Explain what the user ' + (isUnderline ? 'underlined' : 'circled') + ' in more depth and respond with strict JSON.'
-  ].join('\n');
+    'Explain what the user ' + (isUnderline ? 'underlined' : 'circled') + ' more clearly and respond with strict JSON.'
+  );
+  var userText = userLines.join('\n');
 
   inkAiInFlight = true;
   showInkAiPreviewBox(
@@ -2054,10 +2109,13 @@ function runInkAiOnMarkedExplain(doc, tab, target, qPair) {
     if (!curTab) { return; }
 
     pushUndo(curDoc, isUnderline ? 'Explain underlined' : 'Explain circled', true);
-    /* Remove only the ? and the circle/underline strokes, keeping any handwritten notes untouched */
-    var keptStrokes = getTabInk(curTab).filter(function (st) {
-      return triggerStrokes.indexOf(st) === -1;
-    });
+    /* Only keep enclosed handwritten strokes (if any) for vertical clearance; never pass unrelated page ink */
+    var keptStrokes = [];
+    if (!domInfo.snippet && target.kind === 'circle' && target.strokes[0]) {
+      keptStrokes = getEnclosedInkStrokes(target.strokes[0], getTabInk(curTab)).filter(function (st) {
+        return triggerStrokes.indexOf(st) === -1;
+      });
+    }
     removeClusterFromTab(curTab, triggerStrokes);
 
     var topic = String(parsed.topic || domInfo.snippet || (isUnderline ? 'Underlined note' : 'Circled note')).trim();
