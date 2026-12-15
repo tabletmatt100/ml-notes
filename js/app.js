@@ -361,7 +361,7 @@ function initEvents() {
   });
   if (typeof attachHorizontalSwipePagination === 'function') {
     attachHorizontalSwipePagination(
-      document.getElementById('gemini-ask-window'),
+      document.getElementById('gemini-ask-overlay'),
       function () { if (geminiPageIdx > 0) { geminiPageIdx--; renderGeminiMessages(); } },
       function () { if (geminiPageIdx < geminiChatTurns.length - 1) { geminiPageIdx++; renderGeminiMessages(); } }
     );

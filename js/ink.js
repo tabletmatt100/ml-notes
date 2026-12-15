@@ -71,6 +71,16 @@ function initPageInk() {
   inkCanvasEl.addEventListener('contextmenu', function (e) {
     if (inkModeActive) { e.preventDefault(); }
   });
+  inkCanvasEl.addEventListener('wheel', function (e) {
+    if (!inkModeActive) { return; }
+    var dy = e.deltaY || 0;
+    if (!dy) { return; }
+    var scrollEl = document.getElementById('editor-scroll');
+    var nested = findScrollableContainerUnderInkPointer(e.clientX, e.clientY);
+    if (scrollVerticalTargetOrPage(nested, scrollEl, dy)) {
+      e.preventDefault();
+    }
+  }, { passive: false });
 
   /* Keep canvas synced with document height & container width */
   var scrollEl = document.getElementById('editor-scroll');
@@ -763,6 +773,57 @@ function findQaBlockUnderInkPointer(clientX, clientY) {
   return (under && under.closest) ? under.closest('.block-qa') : null;
 }
 
+function findScrollableContainerUnderInkPointer(clientX, clientY) {
+  var scrollRoot = document.getElementById('editor-scroll');
+  var els = [];
+  if (typeof document.elementsFromPoint === 'function') {
+    els = document.elementsFromPoint(clientX, clientY);
+  } else if (inkCanvasEl) {
+    var prevPe = inkCanvasEl.style.pointerEvents;
+    inkCanvasEl.style.pointerEvents = 'none';
+    var under = document.elementFromPoint(clientX, clientY);
+    inkCanvasEl.style.pointerEvents = prevPe;
+    while (under) {
+      els.push(under);
+      under = under.parentElement;
+    }
+  }
+  for (var i = 0; i < els.length; i++) {
+    var el = els[i];
+    if (!el || el === inkCanvasEl || el === document.body || el === document.documentElement) { continue; }
+    if (el === scrollRoot) { break; }
+    if (el.scrollHeight > el.clientHeight + 2) {
+      var style = window.getComputedStyle ? window.getComputedStyle(el) : null;
+      var ovY = style ? style.overflowY : '';
+      if (ovY === 'auto' || ovY === 'scroll') {
+        return el;
+      }
+    }
+  }
+  return null;
+}
+
+function scrollVerticalTargetOrPage(nestedEl, pageEl, dy) {
+  if (!dy) { return false; }
+  if (nestedEl && nestedEl.scrollHeight > nestedEl.clientHeight + 1) {
+    var maxScroll = nestedEl.scrollHeight - nestedEl.clientHeight;
+    var cur = nestedEl.scrollTop;
+    var canScrollNested = (dy > 0 && cur < maxScroll - 0.5) || (dy < 0 && cur > 0.5);
+    if (canScrollNested) {
+      nestedEl.scrollTop = Math.max(0, Math.min(maxScroll, cur + dy));
+      return true;
+    }
+  }
+  if (pageEl) {
+    var pageMax = pageEl.scrollHeight - pageEl.clientHeight;
+    if (pageMax > 0) {
+      pageEl.scrollTop = Math.max(0, Math.min(pageMax, pageEl.scrollTop + dy));
+      return true;
+    }
+  }
+  return false;
+}
+
 function findQaInputUnderInkPointer(clientX, clientY) {
   var inputs = document.querySelectorAll('#editor-container .inline-qa-input');
   for (var i = 0; i < inputs.length; i++) {
@@ -857,6 +918,7 @@ function onInkPointerDown(e) {
       moved: false,
       axis: null,
       qaBlockEl: findQaBlockUnderInkPointer(e.clientX, e.clientY),
+      nestedScrollEl: findScrollableContainerUnderInkPointer(e.clientX, e.clientY),
       startTime: Date.now()
     };
     try { inkCanvasEl.setPointerCapture(e.pointerId); } catch (err) {}
@@ -963,9 +1025,11 @@ function onInkPointerMove(e) {
     }
     if (inkTouchGesture.moved && inkTouchGesture.axis !== 'x') {
       var scrollEl = document.getElementById('editor-scroll');
-      if (scrollEl) {
-        scrollEl.scrollTop -= (e.clientY - inkTouchGesture.lastY);
-      }
+      scrollVerticalTargetOrPage(
+        inkTouchGesture.nestedScrollEl,
+        scrollEl,
+        -(e.clientY - inkTouchGesture.lastY)
+      );
     }
     inkTouchGesture.lastY = e.clientY;
     return;
