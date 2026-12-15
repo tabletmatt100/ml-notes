@@ -627,6 +627,7 @@ function performUndo() {
   doc.tabs = entry.snapshot.tabs;
   saveState();
   focusedBlockId = null;
+  window.__inkSkipNextLayoutShift = true;
   renderAll();
   showStatus('Undid: ' + entry.label, false, 2400);
   return true;
@@ -648,6 +649,7 @@ function performRedo() {
   doc.tabs = entry.snapshot.tabs;
   saveState();
   focusedBlockId = null;
+  window.__inkSkipNextLayoutShift = true;
   renderAll();
   showStatus('Redid: ' + entry.label, false, 2000);
   return true;

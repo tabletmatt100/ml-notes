@@ -589,6 +589,69 @@ function looksLikeCheckmarkStroke(stroke, allStrokes, tab) {
   var cosTheta = ux * wx + uy * wy;
   if (cosTheta < -0.58 || cosTheta > 0.94) { return false; }
 
+  /* Reject square-root / radical symbols (√ with top vinculum bar, drooping tip, or left hook) */
+  var cy2 = endY - vy;
+  var maxPerpUp = 0;
+  var minY2 = vy;
+  var minY2Idx = vIdx;
+  for (var j = vIdx; j < numPts; j++) {
+    var jx = pts[j * 2];
+    var jy = pts[j * 2 + 1];
+    if (jy < minY2) {
+      minY2 = jy;
+      minY2Idx = j;
+    }
+    var perpUp = ((jx - vx) * cy2 - (jy - vy) * dx2) / dist2;
+    if (perpUp > maxPerpUp) { maxPerpUp = perpUp; }
+  }
+  /* 1. Top corner + overbar bulges up-left above the straight chord from vertex to end */
+  if (maxPerpUp > Math.max(4, dist2 * 0.13)) { return false; }
+
+  /* 2. Horizontal run after Arm 2 reaches near its top (vinculum) */
+  var topThreshY = minY2 + Math.max(3, dy2 * 0.16);
+  var topStartIdx = numPts - 1;
+  for (var t = vIdx; t < numPts; t++) {
+    if (pts[t * 2 + 1] <= topThreshY) {
+      topStartIdx = t;
+      break;
+    }
+  }
+  var tailDx = endX - pts[topStartIdx * 2];
+  var tailDyUp = pts[topStartIdx * 2 + 1] - endY;
+  if (tailDx >= Math.max(7, dx2 * 0.22) && tailDyUp < tailDx * 0.35) {
+    return false;
+  }
+
+  /* 3. Right end drops back down after peak (sloping vinculum or closing tick) */
+  if ((endY - minY2) > Math.max(3.5, bbox.height * 0.10) &&
+      (endX - pts[minY2Idx * 2]) > Math.max(5, dx2 * 0.15)) {
+    return false;
+  }
+
+  /* 4. Final 35% of Arm 2 flattens out horizontally instead of continuing upward */
+  var acc2 = 0;
+  var tailIdx = numPts - 1;
+  for (var c = vIdx + 1; c < numPts; c++) {
+    acc2 += Math.hypot(pts[c * 2] - pts[(c - 1) * 2], pts[c * 2 + 1] - pts[(c - 1) * 2 + 1]);
+    if (acc2 >= path2 * 0.65) {
+      tailIdx = c;
+      break;
+    }
+  }
+  var fdx = endX - pts[tailIdx * 2];
+  var fdyUp = pts[tailIdx * 2 + 1] - endY;
+  if (fdx >= 6 && fdyUp < fdx * 0.26) { return false; }
+
+  /* 5. Left-side horizontal leading tick on Arm 1 (classic radical hook before downstroke) */
+  var maxPerp1 = 0;
+  for (var h = 0; h <= vIdx; h++) {
+    var hx = pts[h * 2];
+    var hy = pts[h * 2 + 1];
+    var perpUpRight = ((hx - startX) * dy1 - (hy - startY) * dx1) / dist1;
+    if (perpUpRight > maxPerp1) { maxPerp1 = perpUpRight; }
+  }
+  if (maxPerp1 > Math.max(3.5, dist1 * 0.22)) { return false; }
+
   /* Must have nearby handwritten notes or typed content to check */
   if (Array.isArray(allStrokes)) {
     for (var s = 0; s < allStrokes.length; s++) {
@@ -1180,6 +1243,11 @@ function findOverlappingQaInput(cluster) {
 }
 
 function insertQaBlockClearingInk(curDoc, curTab, qaBlock, anchorId, keptStrokes) {
+  var isActiveTab = (curDoc.id === state.activeDocId && curTab.id === curDoc.activeTabId);
+  var preQaSnap = (isActiveTab && typeof snapshotInkBlockLayout === 'function')
+    ? snapshotInkBlockLayout(curTab)
+    : null;
+
   var inkMaxY = 0;
   if (Array.isArray(keptStrokes) && keptStrokes.length > 0) {
     var box = getClusterBBox(keptStrokes);
@@ -1205,7 +1273,8 @@ function insertQaBlockClearingInk(curDoc, curTab, qaBlock, anchorId, keptStrokes
   }
 
   saveState();
-  if (curDoc.id === state.activeDocId && curTab.id === curDoc.activeTabId) {
+  if (isActiveTab) {
+    window.__inkSkipNextLayoutShift = true;
     renderEditor();
     if (inkMaxY > 0) {
       var qaEl = document.querySelector('#editor-container [data-block-id="' + qaBlock.id + '"]');
@@ -1223,6 +1292,9 @@ function insertQaBlockClearingInk(curDoc, curTab, qaBlock, anchorId, keptStrokes
           }
         }
       }
+    }
+    if (preQaSnap && typeof reconcileInkAfterLayoutChange === 'function') {
+      reconcileInkAfterLayoutChange(curTab, preQaSnap, { excludeStrokes: keptStrokes });
     }
     if (typeof syncInkCanvasSizeAndRedraw === 'function') {
       syncInkCanvasSizeAndRedraw();
@@ -1706,7 +1778,7 @@ function buildInkCheckmarkSystemPrompt() {
     '  "answer": "Start directly with the verdict (**Correct.**, **Mostly right — one issue:**, or **Not quite:**). Carefully verify every equation, sign, index, constant, and conceptual claim. If correct, briefly confirm why. If there is a mistake, pinpoint the exact error and show the corrected version with $...$ / $$...$$ LaTeX. Keep it concise and easy to scan on E-ink."',
     '}',
     '',
-    'If the stroke does not look like a checkmark or there is nothing meaningful to verify nearby, return strictly:',
+    'If the stroke does not look like a checkmark, or if it is a mathematical square root / radical symbol (√), a letter (like v), or part of an equation rather than a standalone verification checkmark, or if there is nothing meaningful to verify nearby, return strictly:',
     '{"action": "none"}',
     '',
     'RULES:',
