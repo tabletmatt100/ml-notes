@@ -94,6 +94,11 @@ function initPageInk() {
     scrollEl.addEventListener('contextmenu', function (e) {
       if (inkModeActive || inkErasingGesture) { e.preventDefault(); }
     });
+    scrollEl.addEventListener('scroll', function () {
+      if (inkCssH > 0 && (scrollEl.scrollTop + scrollEl.clientHeight > inkCssH - 120)) {
+        scheduleInkRedraw();
+      }
+    }, { passive: true });
   }
   if (typeof ResizeObserver !== 'undefined') {
     inkResizeObserver = new ResizeObserver(function () {
@@ -297,8 +302,9 @@ function syncInkCanvasSizeAndRedraw() {
 
   var cssW = Math.max(1, scrollEl.clientWidth);
   /* Measure content height from editor-container, not scrollEl.scrollHeight, so the canvas can never feed back into itself */
+  var bottomPad = Math.max(scrollEl.clientHeight, 600);
   var contentH = containerEl
-    ? (containerEl.offsetTop + containerEl.offsetHeight + 160)
+    ? (containerEl.offsetTop + containerEl.offsetHeight + bottomPad)
     : scrollEl.clientHeight;
   /* Never shrink the ink canvas shorter than the lowest stroke on the tab (e.g. when a Q&A paginator switches to a shorter turn) */
   var maxInkY = 0;
@@ -313,8 +319,9 @@ function syncInkCanvasSizeAndRedraw() {
       }
     }
   }
-  var inkNeededH = maxInkY > 0 ? (maxInkY + 160) : 0;
-  var cssH = Math.min(32000, Math.max(scrollEl.clientHeight, contentH, inkNeededH, 1));
+  var inkNeededH = maxInkY > 0 ? (maxInkY + bottomPad) : 0;
+  var visibleBottom = scrollEl.scrollTop + scrollEl.clientHeight + 200;
+  var cssH = Math.min(32000, Math.max(scrollEl.clientHeight, contentH, inkNeededH, visibleBottom, 1));
   var originX = containerEl ? containerEl.offsetLeft : 0;
 
   /* Cap canvas backing store height to 8192px to stay well inside Android Chrome limits */
@@ -1002,6 +1009,13 @@ function commitCurrentInkStroke() {
   pushUndo(doc, 'Ink stroke', false);
   getTabInk(tab).push(committedStroke);
   inkCurrentStroke = null;
+  var strokeMaxY = 0;
+  for (var py = 1; py < pts.length; py += 2) {
+    if (pts[py] > strokeMaxY) { strokeMaxY = pts[py]; }
+  }
+  if (inkCssH > 0 && strokeMaxY > inkCssH - 240) {
+    syncInkCanvasSizeAndRedraw();
+  }
   saveState();
   updateUndoButton();
   updateInkUi();
