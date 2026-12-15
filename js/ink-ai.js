@@ -3051,7 +3051,7 @@ function findHtmlDiagramTarget(tab, clusterBox) {
       width: r.width,
       height: r.height
     };
-    var pad = 16;
+    var pad = 28;
     var ix1 = Math.max(clusterBox.minX, rect.minX - pad);
     var iy1 = Math.max(clusterBox.minY, rect.minY - pad);
     var ix2 = Math.min(clusterBox.maxX, rect.maxX + pad);
@@ -3128,6 +3128,192 @@ function serializeSvgToImage(svgEl, drawW, drawH) {
   });
 }
 
+function strokeIntersectsRect(stroke, minX, minY, maxX, maxY, pad) {
+  var pts = (stroke && Array.isArray(stroke.p)) ? stroke.p : [];
+  if (pts.length < 2) { return false; }
+  var p = (typeof pad === 'number') ? pad : 4;
+  var x1 = minX - p;
+  var y1 = minY - p;
+  var x2 = maxX + p;
+  var y2 = maxY + p;
+
+  function inBox(x, y) {
+    return x >= x1 && x <= x2 && y >= y1 && y <= y2;
+  }
+
+  if (inBox(pts[0], pts[1])) { return true; }
+  for (var i = 0; i < pts.length - 2; i += 2) {
+    var ax = pts[i];
+    var ay = pts[i + 1];
+    var bx = pts[i + 2];
+    var by = pts[i + 3];
+    if (inBox(bx, by)) { return true; }
+    if (Math.max(ax, bx) < x1 || Math.min(ax, bx) > x2 ||
+        Math.max(ay, by) < y1 || Math.min(ay, by) > y2) {
+      continue;
+    }
+    var dist = Math.hypot(bx - ax, by - ay);
+    var steps = Math.max(2, Math.min(40, Math.ceil(dist / 6)));
+    for (var s = 1; s < steps; s++) {
+      var t = s / steps;
+      if (inBox(ax + (bx - ax) * t, ay + (by - ay) * t)) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+function collectDiagramElementsHitByInk(htmlTarget, strokes) {
+  var hits = [];
+  if (!htmlTarget || !htmlTarget.cardEl || !Array.isArray(strokes) || strokes.length === 0) {
+    return hits;
+  }
+  var baseLeft = htmlTarget.baseLeft;
+  var baseTop = htmlTarget.baseTop;
+  var seen = {};
+
+  function testEl(el, labelOverride) {
+    if (!el || !el.getBoundingClientRect) { return; }
+    var r = el.getBoundingClientRect();
+    if (r.width <= 0.5 || r.height <= 0.5) { return; }
+    var ex1 = r.left - baseLeft;
+    var ey1 = r.top - baseTop;
+    var ex2 = r.right - baseLeft;
+    var ey2 = r.bottom - baseTop;
+    var hitCount = 0;
+    for (var si = 0; si < strokes.length; si++) {
+      if (strokeIntersectsRect(strokes[si], ex1, ey1, ex2, ey2, 5)) {
+        hitCount++;
+      }
+    }
+    if (hitCount === 0) { return; }
+
+    var tag = String(el.tagName || '').toLowerCase();
+    var txt = String(labelOverride !== undefined ? labelOverride : (el.textContent || '')).replace(/\s+/g, ' ').trim();
+    if (txt.length > 80) { txt = txt.slice(0, 77) + '...'; }
+    var desc = '<' + tag + '>';
+    if (el.classList && el.classList.contains('html-card-title')) {
+      desc = '[DIAGRAM TITLE]';
+    }
+    if (txt) {
+      desc += ' "' + txt + '"';
+    } else {
+      var idAttr = el.getAttribute && el.getAttribute('id');
+      var xAttr = el.getAttribute && (el.getAttribute('x') || el.getAttribute('cx') || el.getAttribute('x1'));
+      var yAttr = el.getAttribute && (el.getAttribute('y') || el.getAttribute('cy') || el.getAttribute('y1'));
+      if (idAttr) { desc += ' id="' + idAttr + '"'; }
+      if (xAttr !== null && yAttr !== null && xAttr !== undefined && yAttr !== undefined) {
+        desc += ' (' + xAttr + ',' + yAttr + ')';
+      }
+    }
+    var key = desc + '@' + Math.round(ex1) + ',' + Math.round(ey1);
+    if (seen[key]) { return; }
+    seen[key] = true;
+    hits.push(desc + ' (touched by ' + hitCount + ' red stroke' + (hitCount > 1 ? 's' : '') + ')');
+  }
+
+  var titleEl = htmlTarget.cardEl.querySelector('.html-card-title');
+  if (titleEl) { testEl(titleEl); }
+
+  var roots = [htmlTarget.cardEl];
+  var kids = htmlTarget.cardEl.children || [];
+  for (var i = 0; i < kids.length; i++) {
+    if (kids[i] && kids[i].shadowRoot) {
+      roots.push(kids[i].shadowRoot);
+    }
+  }
+
+  for (var ri = 0; ri < roots.length; ri++) {
+    var root = roots[ri];
+    if (!root.querySelectorAll) { continue; }
+    /* Text elements first (most important for cross-outs/X's) */
+    var textEls = root.querySelectorAll('text, tspan, h1, h2, h3, h4, p, li, td, th, span, div, label');
+    for (var ti = 0; ti < textEls.length; ti++) {
+      var te = textEls[ti];
+      if (te.classList && te.classList.contains('html-card-title')) { continue; }
+      var tagLow = String(te.tagName || '').toLowerCase();
+      if (tagLow === 'div' || tagLow === 'span') {
+        /* Only include leaf-ish HTML containers that directly hold text */
+        if (te.querySelector('div, p, svg, table, ul, ol')) { continue; }
+      }
+      var tContent = String(te.textContent || '').replace(/\s+/g, ' ').trim();
+      if (!tContent) { continue; }
+      testEl(te, tContent);
+    }
+    /* SVG geometric shapes */
+    var shapeEls = root.querySelectorAll('rect, circle, ellipse, polygon, path, line, polyline');
+    for (var sh = 0; sh < shapeEls.length; sh++) {
+      testEl(shapeEls[sh], '');
+    }
+  }
+
+  return hits.slice(0, 24);
+}
+
+function drawNonSvgHtmlFallbackOnCtx(ctx, htmlTarget, minX, minY) {
+  if (!htmlTarget || !htmlTarget.cardEl) { return; }
+  var baseLeft = htmlTarget.baseLeft;
+  var baseTop = htmlTarget.baseTop;
+
+  var roots = [htmlTarget.cardEl];
+  var kids = htmlTarget.cardEl.children || [];
+  for (var i = 0; i < kids.length; i++) {
+    if (kids[i] && kids[i].shadowRoot) {
+      roots.push(kids[i].shadowRoot);
+    }
+  }
+
+  ctx.save();
+  for (var ri = 0; ri < roots.length; ri++) {
+    var root = roots[ri];
+    if (!root.querySelectorAll) { continue; }
+    var els = root.querySelectorAll('.html-card-title, div, span, p, h1, h2, h3, h4, td, th, li');
+    for (var ei = 0; ei < els.length; ei++) {
+      var el = els[ei];
+      if (el.closest && el.closest('svg')) { continue; }
+      if (el.classList && (el.classList.contains('html-card') || el.classList.contains('html-root'))) { continue; }
+      var r = el.getBoundingClientRect();
+      if (r.width <= 1 || r.height <= 1) { continue; }
+      var cs = window.getComputedStyle ? window.getComputedStyle(el) : null;
+      if (cs) {
+        var bg = cs.backgroundColor;
+        if (bg && bg !== 'rgba(0, 0, 0, 0)' && bg !== 'transparent') {
+          ctx.fillStyle = bg;
+          ctx.fillRect(r.left - baseLeft - minX, r.top - baseTop - minY, r.width, r.height);
+        }
+        var bw = parseFloat(cs.borderTopWidth || '0');
+        if (bw > 0 && cs.borderTopStyle !== 'none') {
+          ctx.strokeStyle = cs.borderTopColor || '#ccc';
+          ctx.lineWidth = bw;
+          ctx.strokeRect(r.left - baseLeft - minX, r.top - baseTop - minY, r.width, r.height);
+        }
+      }
+      /* Draw direct text nodes */
+      var hasDirectText = false;
+      var directText = '';
+      for (var cn = 0; cn < el.childNodes.length; cn++) {
+        if (el.childNodes[cn].nodeType === 3 && el.childNodes[cn].nodeValue.trim()) {
+          hasDirectText = true;
+          directText += el.childNodes[cn].nodeValue.trim() + ' ';
+        }
+      }
+      if (hasDirectText) {
+        var fs = cs ? (parseFloat(cs.fontSize) || 14) : 14;
+        ctx.fillStyle = (cs && cs.color) ? cs.color : '#111111';
+        ctx.font = fs + 'px -apple-system, BlinkMacSystemFont, sans-serif';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(
+          directText.trim(),
+          r.left - baseLeft - minX + 4,
+          r.top - baseTop - minY + r.height * 0.5
+        );
+      }
+    }
+  }
+  ctx.restore();
+}
+
 function renderHtmlDiagramWithInkPng(htmlTarget, cluster) {
   var clusterBox = getClusterBBox(cluster);
   var r = htmlTarget.rect;
@@ -3184,6 +3370,7 @@ function renderHtmlDiagramWithInkPng(htmlTarget, cluster) {
     ctx.fillRect(0, 0, canvas.width, canvas.height);
 
     ctx.setTransform(scale, 0, 0, scale, 0, 0);
+    drawNonSvgHtmlFallbackOnCtx(ctx, htmlTarget, minX, minY);
     for (var li = 0; li < loaded.length; li++) {
       var item = loaded[li];
       if (item.img) {
@@ -3210,17 +3397,20 @@ function buildInkDiagramEditSystemPrompt() {
   return [
     'You are a precision SVG/HTML diagram editor for ml-notes.',
     'The image shows an existing monochrome/grayscale HTML/SVG diagram with the user\'s NEW hand-drawn RED ink strokes overlaid directly on top of it.',
-    'The user message also includes the exact current HTML/SVG source code of that diagram.',
+    'The user message also includes:',
+    '1. The exact list of DOM/SVG elements directly touched by the user\'s red strokes.',
+    '2. The exact current HTML/SVG source code (and title, if any) of that diagram.',
     '',
     'OUTPUT STRICT JSON ONLY (no markdown fences, no commentary outside JSON):',
     '- To update the diagram: {"action": "update", "title": "...", "html": "..."}',
-    '- To delete the entire diagram (only if the user scribbled out the whole diagram): {"action": "delete"}',
+    '- To delete the entire diagram (only if the user scribbled/X\'d out the whole diagram): {"action": "delete"}',
     '',
-    'EDITING RULES:',
-    '- SCRIBBLE / SCRATCH-OUT / X-MARK IN RED = DELETE: Any element, node, box, label, arrow, branch, curve, or region that has red scribbling, zig-zag scratch-outs, or X/cross-out marks drawn over it MUST be removed from the HTML/SVG.',
-    '- CLEAN UP DANGLING PARTS: When deleting a node/box/element, also remove arrows, lines, or labels that were attached solely to that deleted part (unless the user drew a replacement). Keep all other parts of the diagram intact.',
-    '- NEW RED DRAWINGS OR TEXT = ADD / REPLACE: If the user drew new shapes, arrows, or handwritten labels in red (not a scribble-out), add them cleanly into the SVG/HTML (or replace the scribbled-out part if written next to/over it).',
-    '- PRESERVE UNTOUCHED PARTS: Keep existing layout, viewBox, and unaffected elements cleanly intact; do not hallucinate extra content.',
+    'CRITICAL EDITING RULES:',
+    '- RED X, CROSS-OUT, STRIKETHROUGH, OR SCRIBBLE = MUST DELETE: If the user drew an X (two crossing strokes), a single slash/strikethrough line, or a zig-zag scribble in RED over ANY text label, title, box, node, arrow, or shape, you MUST DELETE that crossed-out text/element from the returned HTML/SVG (or clear/update "title" if [DIAGRAM TITLE] was crossed out).',
+    '- NEVER KEEP CROSSED-OUT TEXT: If the user crossed out / put an X on an existing label AND wrote new red text near it (replacement), you MUST REMOVE the old crossed-out label and put the new text in its place. NEVER keep both the old crossed-out label and the new text.',
+    '- USE THE HIT LIST: Carefully check the "ELEMENTS DIRECTLY TOUCHED BY RED INK" list—every element in that list that has a red X, strikethrough, or scribble on it in the image MUST be removed or replaced.',
+    '- CLEAN UP DANGLING PARTS: When deleting a node/box/element, also remove arrows or lines attached solely to that deleted part (unless replaced). Keep all untouched parts of the diagram intact.',
+    '- NEW RED DRAWINGS OR TEXT = ADD / REPLACE: If the user drew new shapes, arrows, or handwritten text in red (not a cross-out/scribble), add them cleanly into the SVG/HTML (or use them to replace the crossed-out element).',
     '- E-INK STYLING: Output static, self-contained HTML/SVG only (no `<script>`, no external URLs). Use monochrome/grayscale palette (`#fff`, `#f4f4f4`, `#eaeaea`, `#ccc`, `#555`, `#111`), no heavy drop shadows, `max-width: 100%`, and clean SVG `viewBox`.'
   ].join('\n');
 }
@@ -3283,7 +3473,7 @@ function ocrEditHtmlDiagram(doc, tab, cluster, htmlTarget) {
   var existingTitle = String(htmlTarget.block.title || '');
 
   /* Include any other ink strokes overlapping this same diagram so multiple scribbles apply together */
-  var allOver = collectStrokesOverRect(tab, htmlTarget.rect, 18);
+  var allOver = collectStrokesOverRect(tab, htmlTarget.rect, 24);
   var activeCluster = cluster.slice();
   var seenIds = {};
   for (var i = 0; i < activeCluster.length; i++) {
@@ -3297,6 +3487,7 @@ function ocrEditHtmlDiagram(doc, tab, cluster, htmlTarget) {
     }
   }
 
+  var hitElements = collectDiagramElementsHitByInk(htmlTarget, activeCluster);
   var r = htmlTarget.rect;
   var inkBox = getClusterBBox(activeCluster);
   var normInk = {
@@ -3316,13 +3507,23 @@ function ocrEditHtmlDiagram(doc, tab, cluster, htmlTarget) {
   showStatus('Editing diagram...', true);
 
   renderHtmlDiagramWithInkPng(htmlTarget, activeCluster).then(function (pngBase64) {
-    var userText = [
+    var userLines = [
       'Apply the RED ink edits shown on top of the diagram in the image to the existing HTML/SVG below.',
-      'Red ink bounding box (normalized 0..1 relative to diagram): x=' + normInk.x1 + '..' + normInk.x2 + ', y=' + normInk.y1 + '..' + normInk.y2,
-      existingTitle ? ('Current title: ' + existingTitle) : '',
-      'Current HTML/SVG:',
-      existingHtml
-    ].filter(Boolean).join('\n');
+      'Remember: any element or text with a red X, cross-out, strikethrough, or scribble MUST be deleted (or replaced if new red text was written for it).',
+      'Red ink bounding box (normalized 0..1 relative to diagram): x=' + normInk.x1 + '..' + normInk.x2 + ', y=' + normInk.y1 + '..' + normInk.y2
+    ];
+    if (hitElements.length > 0) {
+      userLines.push('ELEMENTS DIRECTLY TOUCHED BY RED INK:');
+      for (var hi = 0; hi < hitElements.length; hi++) {
+        userLines.push('- ' + hitElements[hi]);
+      }
+    }
+    if (existingTitle) {
+      userLines.push('Current title: ' + existingTitle);
+    }
+    userLines.push('Current HTML/SVG:');
+    userLines.push(existingHtml);
+    var userText = userLines.join('\n');
 
     return callGeminiGenerate(
       GEMINI_MODEL_PRIMARY,
