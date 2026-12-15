@@ -429,6 +429,22 @@ function reconcileInkAfterLayoutChange(tab, oldSnap, opts) {
       }
       belowDelta += extraClear;
     }
+  } else if (oldLastBot === 0 && newLastBot > 0) {
+    /* Page had only handwriting before; if new AI/typed content overlaps it, shift handwriting below */
+    var minOverlapY = Infinity;
+    for (var c2 = 0; c2 < tab.ink.length; c2++) {
+      var cst2 = tab.ink[c2];
+      if (!cst2 || !Array.isArray(cst2.p) || cst2.p.length < 2) { continue; }
+      if (cst2.id && excludeIds[cst2.id]) { continue; }
+      var c2MinY = Infinity;
+      for (var cp2 = 1; cp2 < cst2.p.length; cp2 += 2) {
+        if (cst2.p[cp2] < c2MinY) { c2MinY = cst2.p[cp2]; }
+      }
+      if (c2MinY < minOverlapY) { minOverlapY = c2MinY; }
+    }
+    if (isFinite(minOverlapY) && minOverlapY < newLastBot + 10) {
+      belowDelta = (newLastBot + 10) - minOverlapY;
+    }
   }
 
   var movedAny = false;
@@ -448,7 +464,7 @@ function reconcileInkAfterLayoutChange(tab, oldSnap, opts) {
     var cy = (minY + maxY) * 0.5;
     var dy = 0;
 
-    if (oldLastBot > 0 && minY >= oldLastBot - 6) {
+    if ((oldLastBot > 0 && minY >= oldLastBot - 6) || (oldLastBot === 0 && belowDelta > 0)) {
       dy = belowDelta;
     } else {
       var overlapBlock = null;
@@ -480,7 +496,7 @@ function reconcileInkAfterLayoutChange(tab, oldSnap, opts) {
           for (var m = 0; m < newItems.length; m++) {
             var ni = newItems[m];
             if (!ni.hasContent || oldSnap.byId[ni.id]) { continue; }
-            if (ni.top >= newAbove.bottom - 8 && ni.top < minY + dy + 4 && ni.bottom > minY + dy) {
+            if (ni.top >= newAbove.bottom - 8 && ni.top < maxY + dy + 6 && ni.bottom > minY + dy - 6) {
               dy = (ni.bottom + 10) - minY;
             }
           }
