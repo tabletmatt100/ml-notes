@@ -1487,7 +1487,11 @@ function runInkQaFollowup(doc, tab, cluster, qaTarget) {
     var curTab = curDoc.tabs.find(function (t) { return t.id === tabId; });
     if (!curTab) { return; }
 
-    var qText = String(parsed.text).trim();
+    var qText = sanitizeOcrText(parsed.text);
+    if (!qText) {
+      showStatus('', false);
+      return;
+    }
     pushUndo(curDoc, 'Handwritten follow-up', false);
     removeClusterFromTab(curTab, cluster);
     if (typeof window.collapseExpandedQaInputForInk === 'function') {
@@ -1966,11 +1970,72 @@ function buildInkOcrSystemPrompt(isInline) {
 
   rules.push(
     '- Preserve exact math symbols, subscripts, superscripts, fractions, matrices, Greek letters, derivatives, integrals, sums, vectors, and hats/bars.',
+    '- NEVER use LaTeX spacing commands like "\\\\quad", "\\\\qquad", "\\\\hspace{...}", or "\\\\phantom{...}" to mimic handwriting indentation, margins, or horizontal gaps. Use normal spaces in text blocks, or split separate expressions into separate blocks.',
     '- Escape all LaTeX backslashes properly for valid JSON (e.g. "\\\\frac{1}{n}\\\\sum_{i=1}^n x_i", "\\\\nabla_{\\\\theta} L").',
     '- Do not invent content, commentary, or explanations; transcribe and format only what is written.'
   );
 
   return rules.join('\n');
+}
+
+function sanitizeOcrMath(tex) {
+  var s = String(tex || '');
+  s = s.replace(/\\(?:hspace|phantom)\{[^}]*\}/g, ' ');
+  s = s.replace(/\\qquad\b/g, '\\quad');
+  /* Collapse any run of repeated \quad into a single \quad */
+  s = s.replace(/(?:\\quad\b\s*){2,}/g, '\\quad ');
+  /* Strip leading/trailing \quad and \quad right before/after \\ linebreaks */
+  s = s.replace(/^\s*(?:\\quad\b\s*)+/g, '');
+  s = s.replace(/(?:\s*\\quad\b)+\s*$/g, '');
+  s = s.replace(/(?:\\quad\b\s*)+(\\\\)/g, '$1');
+  s = s.replace(/(\\\\)\s*(?:\\quad\b\s*)+/g, '$1 ');
+  s = s.replace(/[ \t]{2,}/g, ' ').trim();
+  return s;
+}
+
+function sanitizeOcrText(text) {
+  var s = String(text || '');
+  var parts = s.split(/(\$\$[\s\S]*?\$\$|\$(?:\\.|[^$\\])+\$)/g);
+  for (var i = 0; i < parts.length; i++) {
+    if (i % 2 === 1) {
+      var seg = parts[i];
+      var isDisplay = seg.indexOf('$$') === 0 && seg.slice(-2) === '$$';
+      var delim = isDisplay ? '$$' : '$';
+      var inner = seg.slice(delim.length, seg.length - delim.length);
+      var cleanedInner = sanitizeOcrMath(inner);
+      parts[i] = cleanedInner ? (delim + cleanedInner + delim) : ' ';
+    } else {
+      parts[i] = parts[i]
+        .replace(/\\(?:q?quad\b|(?:hspace|phantom)\{[^}]*\})/g, ' ')
+        .replace(/[ \t]{2,}/g, ' ');
+    }
+  }
+  return parts.join('').replace(/[ \t]{2,}/g, ' ').trim();
+}
+
+function sanitizeOcrBlocks(blocks) {
+  if (!Array.isArray(blocks)) { return []; }
+  var out = [];
+  for (var i = 0; i < blocks.length; i++) {
+    var b = blocks[i];
+    if (!b || typeof b !== 'object') { continue; }
+    if (b.type === 'math') {
+      var cleanedTex = sanitizeOcrMath(b.tex);
+      if (cleanedTex) {
+        b.tex = cleanedTex;
+        out.push(b);
+      }
+    } else if (b.type === 'text') {
+      var cleanedText = sanitizeOcrText(b.text);
+      if (cleanedText) {
+        b.text = cleanedText;
+        out.push(b);
+      }
+    } else {
+      out.push(b);
+    }
+  }
+  return out;
 }
 
 function parseOcrBlocksFromGemini(raw) {
@@ -2226,7 +2291,7 @@ function ocrInkCluster(doc, tab, cluster) {
     { useTools: false, jsonMode: true }
   ).then(function (res) {
     var rawBlocks = parseOcrBlocksFromGemini(res.text);
-    var normBlocks = normalizeBlocks(rawBlocks);
+    var normBlocks = sanitizeOcrBlocks(normalizeBlocks(rawBlocks));
     if (normBlocks.length === 0) {
       showStatus('Could not recognize handwriting', false, 2400);
       return;
