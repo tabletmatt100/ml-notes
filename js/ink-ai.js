@@ -1099,7 +1099,7 @@ function findOverlappingQaInput(cluster) {
 
   for (var i = 0; i < qaEls.length; i++) {
     var qaEl = qaEls[i];
-    var formEl = qaEl.querySelector('.gemini-ask-form') || qaEl.querySelector('.inline-qa-input');
+    var formEl = qaEl.querySelector('.inline-qa-input') || qaEl.querySelector('.gemini-ask-form');
     if (!formEl) { continue; }
     var r = formEl.getBoundingClientRect();
     if (r.width <= 0 || r.height <= 0) { continue; }
@@ -1116,7 +1116,8 @@ function findOverlappingQaInput(cluster) {
         bestDist = dy;
         best = {
           blockId: qaEl.getAttribute('data-block-id'),
-          qaEl: qaEl
+          qaEl: qaEl,
+          rect: rect
         };
       }
     }
@@ -1363,6 +1364,9 @@ function runInkQaFollowup(doc, tab, cluster, qaTarget) {
     var qText = String(parsed.text).trim();
     pushUndo(curDoc, 'Handwritten follow-up', false);
     removeClusterFromTab(curTab, cluster);
+    if (typeof window.collapseExpandedQaInputForInk === 'function') {
+      window.collapseExpandedQaInputForInk();
+    }
     saveState();
     if (curDoc.id === state.activeDocId && curTab.id === curDoc.activeTabId) {
       redrawPageInk();
@@ -1392,7 +1396,18 @@ function runInkAiOnCluster(doc, tab, seedStroke) {
   var tightCluster = findInkCluster(strokes, seedStroke, 42, 24);
   var qaTarget = findOverlappingQaInput(tightCluster);
   if (qaTarget) {
-    runInkQaFollowup(doc, tab, tightCluster, qaTarget);
+    var qaCluster = tightCluster.slice();
+    if (qaTarget.rect) {
+      for (var sIdx = 0; sIdx < strokes.length; sIdx++) {
+        var st = strokes[sIdx];
+        if (!st || qaCluster.indexOf(st) !== -1) { continue; }
+        var sb = getStrokeBBox(st);
+        if (boxesOverlapExpanded(sb, qaTarget.rect, 10, 12)) {
+          qaCluster.push(st);
+        }
+      }
+    }
+    runInkQaFollowup(doc, tab, qaCluster, qaTarget);
     return;
   }
 

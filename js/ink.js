@@ -34,6 +34,7 @@ var inkLastMidY = 0;
 var inkRedrawRaf = null;
 var inkResizeObserver = null;
 var inkInitialized = false;
+var inkExpandedQaInputEl = null;
 
 function getTabInk(tab) {
   tab = tab || getActiveTab();
@@ -222,6 +223,7 @@ function setInkMode(active) {
     }
   } else {
     inkTouchGesture = null;
+    collapseExpandedQaInputForInk();
   }
   updateInkUi();
   scheduleInkRedraw();
@@ -530,6 +532,78 @@ function findInteractiveButtonUnderInkPointer(clientX, clientY) {
   return (found && !found.disabled) ? found : null;
 }
 
+function findQaInputUnderInkPointer(clientX, clientY) {
+  var inputs = document.querySelectorAll('#editor-container .inline-qa-input');
+  for (var i = 0; i < inputs.length; i++) {
+    var inp = inputs[i];
+    var r = inp.getBoundingClientRect();
+    if (r.width <= 0 || r.height <= 0) { continue; }
+    if (clientX >= r.left - 4 && clientX <= r.right + 4 && clientY >= r.top - 6 && clientY <= r.bottom + 6) {
+      return inp;
+    }
+  }
+  return null;
+}
+
+function expandQaInputForInk(inputEl) {
+  if (!inputEl) { return; }
+  if (inkExpandedQaInputEl === inputEl && inputEl.classList.contains('is-ink-expanded')) {
+    return;
+  }
+  collapseExpandedQaInputForInk();
+  inputEl.classList.add('is-ink-expanded');
+  var qaBlock = inputEl.closest ? inputEl.closest('.block-qa') : null;
+  if (qaBlock) {
+    qaBlock.classList.add('has-ink-expanded-input');
+  }
+  inkExpandedQaInputEl = inputEl;
+}
+
+function collapseExpandedQaInputForInk() {
+  if (inkExpandedQaInputEl) {
+    inkExpandedQaInputEl.classList.remove('is-ink-expanded');
+    var qaBlock = inkExpandedQaInputEl.closest ? inkExpandedQaInputEl.closest('.block-qa') : null;
+    if (qaBlock) {
+      qaBlock.classList.remove('has-ink-expanded-input');
+    }
+    inkExpandedQaInputEl = null;
+  }
+  document.querySelectorAll('.inline-qa-input.is-ink-expanded').forEach(function (el) {
+    el.classList.remove('is-ink-expanded');
+  });
+  document.querySelectorAll('.block-qa.has-ink-expanded-input').forEach(function (el) {
+    el.classList.remove('has-ink-expanded-input');
+  });
+}
+window.collapseExpandedQaInputForInk = collapseExpandedQaInputForInk;
+
+function hasInkOverlappingElement(el) {
+  if (!el || !inkCanvasEl) { return false; }
+  var doc = typeof getActiveDoc === 'function' ? getActiveDoc() : null;
+  var tab = doc && typeof getActiveTab === 'function' ? getActiveTab(doc) : null;
+  var strokes = (tab && Array.isArray(tab.ink)) ? tab.ink : [];
+  if (strokes.length === 0) { return false; }
+  var r = el.getBoundingClientRect();
+  if (r.width <= 0 || r.height <= 0) { return false; }
+  var cRect = inkCanvasEl.getBoundingClientRect();
+  var minX = r.left - (cRect.left + inkOriginX) - 6;
+  var maxX = r.right - (cRect.left + inkOriginX) + 6;
+  var minY = r.top - cRect.top - 6;
+  var maxY = r.bottom - cRect.top + 6;
+  for (var i = 0; i < strokes.length; i++) {
+    var pts = strokes[i] && strokes[i].p;
+    if (!Array.isArray(pts)) { continue; }
+    for (var j = 0; j < pts.length; j += 2) {
+      var x = pts[j];
+      var y = pts[j + 1];
+      if (x >= minX && x <= maxX && y >= minY && y <= maxY) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
 function onInkPointerDown(e) {
   if (!inkModeActive) { return; }
   /* Ignore palms/simultaneous touch; finger tap exits ink mode, finger drag scrolls */
@@ -595,6 +669,13 @@ function onInkPointerDown(e) {
     }
     handleInkErasePoint(pt.x, pt.y, e.clientX, e.clientY);
     return;
+  }
+
+  var hitQaInput = findQaInputUnderInkPointer(e.clientX, e.clientY);
+  if (hitQaInput) {
+    expandQaInputForInk(hitQaInput);
+  } else if (inkExpandedQaInputEl) {
+    collapseExpandedQaInputForInk();
   }
 
   if (typeof window.onInkStrokeStarted === 'function') {
@@ -764,6 +845,9 @@ function finishActiveInkGesture() {
       saveState();
       updateUndoButton();
       updateInkUi();
+    }
+    if (inkExpandedQaInputEl && !hasInkOverlappingElement(inkExpandedQaInputEl)) {
+      collapseExpandedQaInputForInk();
     }
     inkErasePushedUndo = false;
     inkEraseHitInk = false;
@@ -1224,6 +1308,7 @@ function clearPageInk() {
   }
   pushUndo(doc, 'Clear page ink', false);
   tab.ink = [];
+  collapseExpandedQaInputForInk();
   saveState();
   redrawPageInk();
   updateUndoButton();
