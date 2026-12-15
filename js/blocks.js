@@ -367,6 +367,9 @@ function renderEditor(focusTarget) {
   var skipInkShift = Boolean(window.__inkSkipNextLayoutShift);
   window.__inkSkipNextLayoutShift = false;
   var sameTab = (lastRenderedDocId === doc.id && lastRenderedTabId === tab.id);
+  if (!sameTab && typeof window.hideCircleMoveControls === 'function') {
+    window.hideCircleMoveControls();
+  }
   var preLayoutSnap = (!skipInkShift && sameTab && typeof snapshotInkBlockLayout === 'function')
     ? snapshotInkBlockLayout(tab)
     : null;

@@ -730,6 +730,109 @@ a.source-item-title:hover {
   white-space: nowrap;
 }
 
+.ink-circle-controls {
+  position: absolute;
+  z-index: 55;
+  display: none;
+  align-items: center;
+  gap: 4px;
+  padding: 3px;
+  background: #f4f4f4;
+  border: 1px solid #d4d4d4;
+  border-radius: 999px;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.ink-circle-controls.is-visible {
+  display: inline-flex;
+}
+
+.ink-circle-controls.is-dragging {
+  background: #eaeaea;
+  border-color: #999999;
+}
+
+.ink-circle-handle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: none;
+  border-radius: 999px;
+  background: #eaeaea;
+  color: #222222;
+  cursor: grab;
+  touch-action: none;
+}
+
+.ink-circle-handle:active {
+  cursor: grabbing;
+  background: #dcdcdc;
+}
+
+.ink-circle-handle svg {
+  width: 16px;
+  height: 16px;
+}
+
+.ink-circle-delete-btn {
+  display: none;
+  align-items: center;
+  gap: 4px;
+  height: 30px;
+  padding: 0 10px 0 8px;
+  border: none;
+  border-radius: 999px;
+  background: #eaeaea;
+  color: #222222;
+  font-family: var(--font-ui);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.ink-circle-controls.has-moved .ink-circle-delete-btn {
+  display: inline-flex;
+}
+
+.ink-circle-delete-btn:active {
+  background: #dcdcdc;
+}
+
+.ink-circle-delete-btn svg {
+  width: 15px;
+  height: 15px;
+  flex-shrink: 0;
+}
+
+.ink-circle-drop-line {
+  position: absolute;
+  left: 16px;
+  right: 16px;
+  height: 2px;
+  z-index: 52;
+  display: none;
+  pointer-events: none;
+  background: #444444;
+  border-radius: 1px;
+}
+
+.ink-circle-drop-line.is-visible {
+  display: block;
+}
+
+.block.ink-circle-moving {
+  opacity: 0.4;
+  background: #f4f4f4;
+  border-radius: 6px;
+}
+
 .ink-toolbar {
   position: fixed;
   bottom: 16px;

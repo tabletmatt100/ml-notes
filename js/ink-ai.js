@@ -407,22 +407,260 @@ function isDotUnderStem(dotStroke, stemStroke) {
   return dx <= maxDx;
 }
 
-function looksLikeTrailingPunctuation(strokes, lastStroke) {
+function findPunctuationPair(strokes, lastStroke) {
   if (!Array.isArray(strokes) || strokes.length < 2 || !lastStroke) {
-    return false;
+    return null;
   }
   var lastIdx = strokes.lastIndexOf(lastStroke);
-  if (lastIdx <= 0) { return false; }
+  if (lastIdx <= 0) { return null; }
 
   /* Only check the 2 immediately preceding strokes (standard stem-then-dot for ? or !) */
   var startIdx = Math.max(0, lastIdx - 2);
   for (var i = lastIdx - 1; i >= startIdx; i--) {
     if (isDotUnderStem(lastStroke, strokes[i])) {
-      return true;
+      return { stem: strokes[i], dot: lastStroke };
     }
   }
 
+  return null;
+}
+
+function looksLikeTrailingPunctuation(strokes, lastStroke) {
+  return Boolean(findPunctuationPair(strokes, lastStroke));
+}
+
+function looksLikeQuestionMarkPair(qPair) {
+  if (!qPair || !qPair.stem || !qPair.dot) { return false; }
+  var stem = qPair.stem;
+  var pts = Array.isArray(stem.p) ? stem.p : [];
+  if (pts.length < 4) { return false; }
+  var stemBox = getStrokeBBox(stem);
+  var chordLen = Math.hypot(pts[pts.length - 2] - pts[0], pts[pts.length - 1] - pts[1]);
+  var pathLen = getStrokePathLength(stem);
+  /* Reject purely straight narrow '!' stems while accepting normal and narrow '?' hooks */
+  if (stemBox.width < Math.max(5.5, stemBox.height * 0.20) && pathLen <= chordLen * 1.12) {
+    return false;
+  }
+  return true;
+}
+
+function looksLikeUnderlineStroke(stroke, allStrokes, tab) {
+  if (!stroke || !Array.isArray(stroke.p) || stroke.p.length < 4) {
+    return false;
+  }
+  var pts = stroke.p;
+  var bbox = getStrokeBBox(stroke);
+  if (bbox.width < 22) { return false; }
+  if (bbox.height > Math.max(24, bbox.width * 0.28) || bbox.height > 42) {
+    return false;
+  }
+  if (bbox.width < Math.max(22, bbox.height * 2.2)) {
+    return false;
+  }
+
+  var startX = pts[0];
+  var endX = pts[pts.length - 2];
+  if (Math.abs(endX - startX) < bbox.width * 0.70) {
+    return false;
+  }
+  var pathLen = getStrokePathLength(stroke);
+  if (pathLen > bbox.width * 1.48) {
+    return false;
+  }
+
+  /* Must have typed content, AI response, or handwritten ink directly above (or overlapping) it */
+  var aboveBand = {
+    minX: bbox.minX - 8,
+    maxX: bbox.maxX + 8,
+    minY: bbox.minY - 52,
+    maxY: bbox.maxY + 6
+  };
+  var blockRects = getDomBlockInkRects(tab);
+  for (var k = 0; k < blockRects.length; k++) {
+    var br = blockRects[k];
+    if (br.text && br.text.trim() && boxesOverlapExpanded(aboveBand, br, 0, 0)) {
+      return true;
+    }
+  }
+  if (Array.isArray(allStrokes)) {
+    for (var s = 0; s < allStrokes.length; s++) {
+      var st = allStrokes[s];
+      if (!st || st === stroke || (stroke.id && st.id === stroke.id)) { continue; }
+      var sb = getStrokeBBox(st);
+      if (sb.width < 10 && sb.height < 10) { continue; }
+      if (boxesOverlapExpanded(aboveBand, sb, 0, 0)) {
+        return true;
+      }
+    }
+  }
   return false;
+}
+
+function findBlockIdForBBox(bbox, blockRects) {
+  var bestId = '';
+  var bestOverlap = 0;
+  for (var i = 0; i < blockRects.length; i++) {
+    var br = blockRects[i];
+    var ix = Math.max(0, Math.min(bbox.maxX, br.maxX) - Math.max(bbox.minX, br.minX));
+    var iy = Math.max(0, Math.min(bbox.maxY + 4, br.maxY) - Math.max(bbox.minY - 36, br.minY));
+    var area = ix * iy;
+    if (area > bestOverlap) {
+      bestOverlap = area;
+      bestId = br.id;
+    }
+  }
+  return bestId;
+}
+
+function findUnderlineGroup(strokes, seedUnderline, tab, excludeList) {
+  if (!Array.isArray(strokes) || !seedUnderline) { return []; }
+  var excludeSet = {};
+  if (Array.isArray(excludeList)) {
+    for (var e = 0; e < excludeList.length; e++) {
+      if (excludeList[e] && excludeList[e].id) { excludeSet[excludeList[e].id] = true; }
+    }
+  }
+  var blockRects = getDomBlockInkRects(tab);
+  var candidates = [];
+  for (var i = 0; i < strokes.length; i++) {
+    var st = strokes[i];
+    if (!st || (st.id && excludeSet[st.id])) { continue; }
+    if (st === seedUnderline || looksLikeUnderlineStroke(st, strokes, tab)) {
+      var sb = getStrokeBBox(st);
+      candidates.push({
+        stroke: st,
+        bbox: sb,
+        blockId: findBlockIdForBBox(sb, blockRects)
+      });
+    }
+  }
+
+  var seedIdx = -1;
+  for (var c = 0; c < candidates.length; c++) {
+    if (candidates[c].stroke === seedUnderline) { seedIdx = c; break; }
+  }
+  if (seedIdx === -1) { return [seedUnderline]; }
+
+  var visited = {};
+  visited[seedIdx] = true;
+  var queue = [seedIdx];
+  var group = [candidates[seedIdx]];
+
+  while (queue.length > 0) {
+    var cur = candidates[queue.shift()];
+    var ub = cur.bbox;
+    for (var j = 0; j < candidates.length; j++) {
+      if (visited[j]) { continue; }
+      var nxt = candidates[j];
+      var vb = nxt.bbox;
+      var dy = Math.abs(vb.cy - ub.cy);
+      if (dy > 74) { continue; }
+      var hGap = Math.max(0, Math.max(ub.minX, vb.minX) - Math.min(ub.maxX, vb.maxX));
+      var sameBlock = Boolean(cur.blockId && nxt.blockId && cur.blockId === nxt.blockId);
+      var sameLine = (dy <= 22 && hGap <= 90);
+      var adjacentLine = (dy > 12 && dy <= 74 && (hGap <= 180 || sameBlock));
+      var closeInTime = (!cur.stroke.ts || !nxt.stroke.ts || Math.abs(cur.stroke.ts - nxt.stroke.ts) <= 35000);
+      if ((sameLine || adjacentLine) && closeInTime) {
+        visited[j] = true;
+        queue.push(j);
+        group.push(nxt);
+      }
+    }
+  }
+
+  group.sort(function (a, b) {
+    if (Math.abs(a.bbox.cy - b.bbox.cy) > 16) {
+      return a.bbox.cy - b.bbox.cy;
+    }
+    return a.bbox.minX - b.bbox.minX;
+  });
+
+  return group.map(function (item) { return item.stroke; });
+}
+
+function hasRecentQuestionWordsLeftOf(strokes, qPair, excludeStrokes, minTs) {
+  var qBox = getClusterBBox([qPair.stem, qPair.dot]);
+  var stemTs = qPair.stem.ts || 0;
+  var leftBand = {
+    minX: qBox.minX - 90,
+    maxX: qBox.minX + 8,
+    minY: qBox.minY - 14,
+    maxY: qBox.maxY + 14
+  };
+  var count = 0;
+  for (var i = 0; i < strokes.length; i++) {
+    var st = strokes[i];
+    if (!st || st === qPair.stem || st === qPair.dot) { continue; }
+    if (excludeStrokes && excludeStrokes.indexOf(st) !== -1) { continue; }
+    if (minTs && st.ts && st.ts <= minTs) { continue; }
+    if (stemTs && st.ts && (stemTs - st.ts > 4500 || st.ts > stemTs)) { continue; }
+    var sb = getStrokeBBox(st);
+    if (boxesOverlapExpanded(leftBand, sb, 0, 0)) {
+      count++;
+      if (count >= 2) { return true; }
+    }
+  }
+  return false;
+}
+
+function findMarkedTargetForQuestion(strokes, qPair, tab) {
+  if (!Array.isArray(strokes) || !qPair || !looksLikeQuestionMarkPair(qPair)) {
+    return null;
+  }
+  var qBox = getClusterBBox([qPair.stem, qPair.dot]);
+  var best = null;
+
+  for (var i = strokes.length - 1; i >= 0; i--) {
+    var st = strokes[i];
+    if (!st || st === qPair.stem || st === qPair.dot) { continue; }
+    var sb = getStrokeBBox(st);
+
+    if (boxesOverlapExpanded(qBox, sb, 100, 72) && looksLikeCircleStroke(st, strokes, tab)) {
+      var enclosed = getEnclosedInkStrokes(st, strokes);
+      var exList = [st].concat(enclosed);
+      if (!hasRecentQuestionWordsLeftOf(strokes, qPair, exList, st.ts || 0)) {
+        best = { kind: 'circle', strokes: [st], bbox: sb, ts: st.ts || 0 };
+        break;
+      }
+    }
+
+    if (boxesOverlapExpanded(qBox, sb, 95, 68) && looksLikeUnderlineStroke(st, strokes, tab)) {
+      var uGroup = findUnderlineGroup(strokes, st, tab, [qPair.stem, qPair.dot]);
+      var maxUTs = 0;
+      for (var u = 0; u < uGroup.length; u++) {
+        if (uGroup[u].ts && uGroup[u].ts > maxUTs) { maxUTs = uGroup[u].ts; }
+      }
+      if (!hasRecentQuestionWordsLeftOf(strokes, qPair, uGroup, maxUTs)) {
+        best = { kind: 'underline', strokes: uGroup, bbox: getClusterBBox(uGroup), ts: maxUTs };
+        break;
+      }
+    }
+  }
+
+  return best;
+}
+
+function getEnclosedInkStrokes(circleStroke, allStrokes) {
+  if (!circleStroke || !Array.isArray(allStrokes)) { return []; }
+  var cb = getStrokeBBox(circleStroke);
+  var out = [];
+  for (var i = 0; i < allStrokes.length; i++) {
+    var st = allStrokes[i];
+    if (!st || st === circleStroke || (circleStroke.id && st.id === circleStroke.id)) { continue; }
+    var sb = getStrokeBBox(st);
+    var centerInside = (sb.cx >= cb.minX && sb.cx <= cb.maxX && sb.cy >= cb.minY && sb.cy <= cb.maxY);
+    if (centerInside) {
+      out.push(st);
+      continue;
+    }
+    var ix = Math.max(0, Math.min(sb.maxX, cb.maxX) - Math.max(sb.minX, cb.minX));
+    var iy = Math.max(0, Math.min(sb.maxY, cb.maxY) - Math.max(sb.minY, cb.minY));
+    var area = Math.max(1, sb.width * sb.height);
+    if ((ix * iy) / area >= 0.35) {
+      out.push(st);
+    }
+  }
+  return out;
 }
 
 function looksLikeCircleStroke(stroke, allStrokes, tab) {
@@ -673,13 +911,12 @@ function looksLikeCheckmarkStroke(stroke, allStrokes, tab) {
   return false;
 }
 
-function extractCircledDomContent(circleStroke, tab) {
+function extractMarkedDomContent(target, tab) {
   var container = document.getElementById('editor-container');
   var refCanvas = document.getElementById('page-ink-canvas');
-  if (!container || !circleStroke) {
-    return { snippet: '', blockIds: [], anchorBlockId: '' };
+  if (!container || !target || !Array.isArray(target.strokes) || target.strokes.length === 0) {
+    return { snippet: '', blockIds: [], anchorBlockId: '', hitsQa: false };
   }
-  var bbox = getStrokeBBox(circleStroke);
   var baseLeft = refCanvas
     ? (refCanvas.getBoundingClientRect().left + (typeof inkOriginX === 'number' ? inkOriginX : 0))
     : container.getBoundingClientRect().left;
@@ -687,102 +924,173 @@ function extractCircledDomContent(circleStroke, tab) {
     ? refCanvas.getBoundingClientRect().top
     : container.getBoundingClientRect().top;
 
-  var cMinX = baseLeft + bbox.minX - 6;
-  var cMaxX = baseLeft + bbox.maxX + 6;
-  var cMinY = baseTop + bbox.minY - 6;
-  var cMaxY = baseTop + bbox.maxY + 6;
+  var hitBands = [];
+  if (target.kind === 'underline') {
+    for (var u = 0; u < target.strokes.length; u++) {
+      var ub = getStrokeBBox(target.strokes[u]);
+      hitBands.push({
+        minX: baseLeft + ub.minX - 6,
+        maxX: baseLeft + ub.maxX + 6,
+        minY: baseTop + ub.minY - 36,
+        maxY: baseTop + ub.maxY + 4,
+        tallMinY: baseTop + ub.minY - 56
+      });
+    }
+  } else {
+    var bbox = target.bbox || getClusterBBox(target.strokes);
+    hitBands.push({
+      minX: baseLeft + bbox.minX - 6,
+      maxX: baseLeft + bbox.maxX + 6,
+      minY: baseTop + bbox.minY - 6,
+      maxY: baseTop + bbox.maxY + 6,
+      tallMinY: baseTop + bbox.minY - 6
+    });
+  }
 
-  function rectHitsCircle(r) {
+  var overallMinX = Infinity;
+  var overallMinY = Infinity;
+  var overallMaxX = -Infinity;
+  var overallMaxY = -Infinity;
+  for (var hb = 0; hb < hitBands.length; hb++) {
+    if (hitBands[hb].minX < overallMinX) { overallMinX = hitBands[hb].minX; }
+    if (hitBands[hb].tallMinY < overallMinY) { overallMinY = hitBands[hb].tallMinY; }
+    if (hitBands[hb].maxX > overallMaxX) { overallMaxX = hitBands[hb].maxX; }
+    if (hitBands[hb].maxY > overallMaxY) { overallMaxY = hitBands[hb].maxY; }
+  }
+
+  function rectHitsBand(r, band, useTall) {
     if (!r || (r.width <= 0 && r.height <= 0)) { return false; }
+    var bMinY = useTall ? band.tallMinY : band.minY;
     var cx = (r.left + r.right) * 0.5;
     var cy = (r.top + r.bottom) * 0.5;
-    if (cx >= cMinX && cx <= cMaxX && cy >= cMinY && cy <= cMaxY) { return true; }
-    var ix = Math.max(0, Math.min(r.right, cMaxX) - Math.max(r.left, cMinX));
-    var iy = Math.max(0, Math.min(r.bottom, cMaxY) - Math.max(r.top, cMinY));
+    if (cx >= band.minX && cx <= band.maxX && cy >= bMinY && cy <= band.maxY) { return true; }
+    var ix = Math.max(0, Math.min(r.right, band.maxX) - Math.max(r.left, band.minX));
+    var iy = Math.max(0, Math.min(r.bottom, band.maxY) - Math.max(r.top, bMinY));
     var area = Math.max(1, r.width * r.height);
     return (ix * iy) / area >= 0.35;
+  }
+
+  function rectHitsAnyBand(r, useTall) {
+    for (var b = 0; b < hitBands.length; b++) {
+      if (rectHitsBand(r, hitBands[b], useTall)) { return true; }
+    }
+    return false;
   }
 
   var els = container.querySelectorAll('[data-block-id]');
   var parts = [];
   var blockIds = [];
   var anchorBlockId = '';
+  var hitsQa = false;
   var bestDist = Infinity;
-  var circleClientCy = (cMinY + cMaxY) * 0.5;
+  var targetClientBottom = overallMaxY;
   var range = document.createRange ? document.createRange() : null;
+
+  function extractWordsFromRoot(rootEl, useTall) {
+    var words = [];
+    var walkNode = function (node) {
+      if (!node) { return; }
+      if (node.nodeType === 1) {
+        if (node.classList.contains('list-marker') ||
+            node.classList.contains('gemini-window-actions') ||
+            node.classList.contains('gemini-sources') ||
+            node.classList.contains('gemini-ask-nav') ||
+            node.classList.contains('gemini-ask-form')) {
+          return;
+        }
+        if (node.classList.contains('katex-display') || node.classList.contains('katex')) {
+          if (rectHitsAnyBand(node.getBoundingClientRect(), useTall)) {
+            var ann = node.querySelector('annotation[encoding="application/x-tex"]');
+            var tex = ann ? ann.textContent.trim() : (node.textContent || '').trim();
+            if (tex) { words.push('$' + tex + '$'); }
+          }
+          return;
+        }
+        var kids = node.childNodes;
+        for (var c = 0; c < kids.length; c++) { walkNode(kids[c]); }
+        return;
+      }
+      if (node.nodeType === 3 && range) {
+        var txt = node.nodeValue || '';
+        var re = /\S+/g;
+        var m;
+        while ((m = re.exec(txt)) !== null) {
+          try {
+            range.setStart(node, m.index);
+            range.setEnd(node, m.index + m[0].length);
+            if (rectHitsAnyBand(range.getBoundingClientRect(), useTall)) {
+              words.push(m[0]);
+            }
+          } catch (err) {}
+        }
+      }
+    };
+    walkNode(rootEl);
+    return words;
+  }
 
   for (var i = 0; i < els.length; i++) {
     var el = els[i];
     var bid = el.getAttribute('data-block-id');
     if (!bid) { continue; }
     var er = el.getBoundingClientRect();
-    if (er.right < cMinX || er.left > cMaxX || er.bottom < cMinY || er.top > cMaxY) {
+    if (er.right < overallMinX || er.left > overallMaxX || er.bottom < overallMinY || er.top > overallMaxY) {
       continue;
     }
     var loc = tab ? findBlockLoc(tab, bid) : null;
     var blk = loc ? loc.block : null;
     if (!blk) { continue; }
-    /* Skip container blocks if an inner child block is what's circled */
     if (blk.type === 'details' || blk.type === 'tabs') { continue; }
 
-    var dy = Math.abs((er.top + er.bottom) * 0.5 - circleClientCy);
+    var dy = Math.abs(er.bottom - targetClientBottom);
     if (dy < bestDist) {
       bestDist = dy;
       anchorBlockId = bid;
     }
-    blockIds.push(bid);
 
     if (blk.type === 'math') {
-      parts.push('$$' + String(blk.tex || '') + '$$');
+      if (rectHitsAnyBand(er, true)) {
+        blockIds.push(bid);
+        parts.push('$$' + String(blk.tex || '') + '$$');
+      }
       continue;
     }
 
     if (blk.type === 'text') {
       var view = el.querySelector('.block-view');
       if (!view) { continue; }
-      var words = [];
-
-      var walkText = function (node) {
-        if (!node) { return; }
-        if (node.nodeType === 1) {
-          if (node.classList.contains('list-marker')) { return; }
-          if (node.classList.contains('katex-display') || node.classList.contains('katex')) {
-            if (rectHitsCircle(node.getBoundingClientRect())) {
-              var ann = node.querySelector('annotation[encoding="application/x-tex"]');
-              var tex = ann ? ann.textContent.trim() : (node.textContent || '').trim();
-              if (tex) { words.push('$' + tex + '$'); }
-            }
-            return;
-          }
-          var kids = node.childNodes;
-          for (var c = 0; c < kids.length; c++) { walkText(kids[c]); }
-          return;
-        }
-        if (node.nodeType === 3 && range) {
-          var txt = node.nodeValue || '';
-          var re = /\S+/g;
-          var m;
-          while ((m = re.exec(txt)) !== null) {
-            try {
-              range.setStart(node, m.index);
-              range.setEnd(node, m.index + m[0].length);
-              if (rectHitsCircle(range.getBoundingClientRect())) {
-                words.push(m[0]);
-              }
-            } catch (err) {}
-          }
-        }
+      var words = extractWordsFromRoot(view, false);
+      if (words.length === 0 && target.kind === 'underline') {
+        words = extractWordsFromRoot(view, true);
       }
-
-      walkText(view);
       if (words.length > 0) {
+        blockIds.push(bid);
         parts.push(words.join(' '));
+      }
+      continue;
+    }
+
+    if (blk.type === 'qa') {
+      hitsQa = true;
+      var msgBox = el.querySelector('.gemini-ask-messages');
+      var qaWords = msgBox ? extractWordsFromRoot(msgBox, false) : [];
+      if (qaWords.length === 0 && msgBox && target.kind === 'underline') {
+        qaWords = extractWordsFromRoot(msgBox, true);
+      }
+      if (qaWords.length > 0) {
+        blockIds.push(bid);
+        parts.push(qaWords.join(' '));
+      } else {
+        blockIds.push(bid);
+        var qaPrev = getBlockPlainPreview(blk);
+        if (qaPrev) { parts.push(qaPrev.slice(0, 400)); }
       }
       continue;
     }
 
     var preview = getBlockPlainPreview(blk);
     if (preview) {
+      blockIds.push(bid);
       parts.push(preview.slice(0, 400));
     }
   }
@@ -790,8 +1098,17 @@ function extractCircledDomContent(circleStroke, tab) {
   return {
     snippet: parts.join('\n').trim(),
     blockIds: blockIds,
-    anchorBlockId: anchorBlockId
+    anchorBlockId: anchorBlockId,
+    hitsQa: hitsQa
   };
+}
+
+function extractCircledDomContent(circleStroke, tab) {
+  return extractMarkedDomContent({
+    kind: 'circle',
+    strokes: [circleStroke],
+    bbox: getStrokeBBox(circleStroke)
+  }, tab);
 }
 
 /* ---------- Offscreen Canvas Rendering ---------- */
@@ -880,7 +1197,10 @@ function getBlockPlainPreview(block) {
   if (block.type === 'html') { return '[HTML] ' + String(block.title || ''); }
   if (block.type === 'qa') {
     var turns = Array.isArray(block.turns) ? block.turns : [];
-    var t = turns[turns.length - 1];
+    var pIdx = (typeof block.pageIdx === 'number' && block.pageIdx >= 0 && block.pageIdx < turns.length)
+      ? block.pageIdx
+      : (turns.length - 1);
+    var t = turns[pIdx];
     return t ? ('Q: ' + (t.q || '') + '\nA: ' + (t.a || '')) : '[Q&A]';
   }
   return '';
@@ -1643,63 +1963,75 @@ function runInkAiOnCluster(doc, tab, seedStroke) {
   });
 }
 
-function buildInkCircleSystemPrompt() {
+function buildInkMarkedExplainSystemPrompt(kind) {
+  var markDesc = kind === 'underline'
+    ? 'underlined something on their page (possibly across multiple lines) and wrote a "?" next to it'
+    : 'drew a circle around something on their page and wrote a "?" next to it';
+  var markNoun = kind === 'underline' ? 'underlined' : 'circled';
   return [
     'You are an AI study assistant embedded in an E-ink ML learning notetaker (ml-notes).',
-    'The user drew a black circle around something on their page (a typed word, phrase, equation, block, or handwritten note) to ask you to explain it further in the context of their notes.',
-    'You are given an image showing the circled region (gray document blocks with [b-xxx] IDs, any handwritten notes, and the bold black circle), the extracted DOM text/LaTeX inside the circle (if typed), and the full text of the active tab.',
+    'The user ' + markDesc + ' (a typed word, phrase, equation, AI response passage, or handwritten note) to ask you to explain it further in the context of their notes.',
+    'You are given an image showing the ' + markNoun + ' region (gray document blocks with [b-xxx] IDs, any handwritten notes, and the bold black ' + (kind === 'underline' ? 'underline(s)' : 'circle') + ' + "?"), the extracted DOM text/LaTeX (if typed or from an AI response), and the full text of the active tab.',
     '',
     'OUTPUT STRICT JSON ONLY (no markdown fences, no commentary outside JSON):',
     '{',
     '  "action": "explain",',
-    '  "topic": "Short 2-8 word label of what was circled (using $...$ for math)",',
+    '  "topic": "Short 2-8 word label of what was ' + markNoun + ' (using $...$ for math)",',
     '  "anchorBlockId": "b-...",',
     '  "answer": "Clear, direct deeper explanation in plain English with $...$ / $$...$$ LaTeX. Give the intuition, why it matters here, and a brief concrete example or breakdown if helpful. Keep it concise and easy to scan on E-ink."',
     '}',
     '',
-    'If the circle does not appear to enclose anything meaningful to explain (e.g. accidental stray loop in blank space), return strictly:',
+    'If there does not appear to be anything meaningful to explain, return strictly:',
     '{"action": "none"}',
     '',
     'RULES:',
-    '- Prioritize the exact circled snippet / handwritten ink inside the circle rather than summarizing the entire page.',
+    '- Prioritize the exact ' + markNoun + ' snippet / handwritten ink rather than summarizing the entire page.',
     '- Use the surrounding tab notes as context so your explanation connects directly to what the user is studying.',
     '- Escape all LaTeX backslashes properly for valid JSON (e.g. "\\\\frac{1}{\\\\sqrt{d_k}}", "\\\\theta").'
   ].join('\n');
 }
 
-function runInkAiOnCircle(doc, tab, circleStroke) {
-  if (!doc || !tab || !circleStroke || inkAiInFlight) { return; }
+function runInkAiOnMarkedExplain(doc, tab, target, qPair) {
+  if (!doc || !tab || !target || !qPair || inkAiInFlight) { return; }
   var apiKey = getGeminiApiKey();
   if (!apiKey) {
-    showStatus('Set Gemini API key to explain circled notes', false, 3200);
+    showStatus('Set Gemini API key to explain marked notes', false, 3200);
     return;
   }
 
+  hideCircleMoveControls();
+
   var docId = doc.id;
   var tabId = tab.id;
-  var ctx = renderRegionContextPng([circleStroke], tab);
-  var domInfo = extractCircledDomContent(circleStroke, tab);
+  var triggerStrokes = target.strokes.concat([qPair.stem, qPair.dot]);
+  var ctx = renderRegionContextPng(triggerStrokes, tab);
+  var domInfo = extractMarkedDomContent(target, tab);
   var docText = serializeTabForAi(doc, tab);
   var suggestedAnchor = domInfo.anchorBlockId || ctx.anchorBlockId;
+  var isUnderline = target.kind === 'underline';
 
   var userText = [
     docText,
     '',
-    '=== CIRCLED REGION CONTEXT ===',
-    'Extracted typed text/LaTeX inside circle: ' + (domInfo.snippet ? domInfo.snippet : '(none — likely handwritten ink inside circle)'),
+    isUnderline ? '=== UNDERLINED REGION + ? CONTEXT ===' : '=== CIRCLED REGION + ? CONTEXT ===',
+    'Extracted typed/AI-response text/LaTeX: ' + (domInfo.snippet ? domInfo.snippet : '(none — likely handwritten ink)'),
     'Overlapping block IDs: ' + (domInfo.blockIds.length ? domInfo.blockIds.join(', ') : (ctx.overlappingBlockIds.length ? ctx.overlappingBlockIds.join(', ') : '(none)')),
     'Suggested anchorBlockId: ' + (suggestedAnchor || '(none)'),
-    'Explain what the user circled in more depth and respond with strict JSON.'
+    'Explain what the user ' + (isUnderline ? 'underlined' : 'circled') + ' in more depth and respond with strict JSON.'
   ].join('\n');
 
   inkAiInFlight = true;
-  showInkAiPreviewBox({ minX: ctx.cropMinX, minY: ctx.cropMinY, maxX: ctx.cropMinX + ctx.srcW, maxY: ctx.cropMinY + ctx.srcH }, 'Explaining ○...', true);
-  showStatus('Explaining circled...', true);
+  showInkAiPreviewBox(
+    { minX: ctx.cropMinX, minY: ctx.cropMinY, maxX: ctx.cropMinX + ctx.srcW, maxY: ctx.cropMinY + ctx.srcH },
+    isUnderline ? 'Explaining _?...' : 'Explaining ○?...',
+    true
+  );
+  showStatus(isUnderline ? 'Explaining underlined...' : 'Explaining circled...', true);
 
   callGeminiGenerate(
     GEMINI_MODEL_PRIMARY,
     apiKey,
-    buildInkCircleSystemPrompt(),
+    buildInkMarkedExplainSystemPrompt(target.kind),
     [{
       role: 'user',
       parts: [
@@ -1721,11 +2053,14 @@ function runInkAiOnCircle(doc, tab, circleStroke) {
     var curTab = curDoc.tabs.find(function (t) { return t.id === tabId; });
     if (!curTab) { return; }
 
-    pushUndo(curDoc, 'Explain circled', true);
-    /* Remove only the circle stroke itself, keeping any handwritten notes inside untouched */
-    removeClusterFromTab(curTab, [circleStroke]);
+    pushUndo(curDoc, isUnderline ? 'Explain underlined' : 'Explain circled', true);
+    /* Remove only the ? and the circle/underline strokes, keeping any handwritten notes untouched */
+    var keptStrokes = getTabInk(curTab).filter(function (st) {
+      return triggerStrokes.indexOf(st) === -1;
+    });
+    removeClusterFromTab(curTab, triggerStrokes);
 
-    var topic = String(parsed.topic || domInfo.snippet || 'Circled note').trim();
+    var topic = String(parsed.topic || domInfo.snippet || (isUnderline ? 'Underlined note' : 'Circled note')).trim();
     if (topic.length > 90) { topic = topic.slice(0, 87) + '...'; }
     var qaBlock = {
       id: uid('b'),
@@ -1741,30 +2076,438 @@ function runInkAiOnCircle(doc, tab, circleStroke) {
     };
 
     var anchorId = parsed.anchorBlockId || suggestedAnchor;
-    var anchorLoc = anchorId ? findBlockLoc(curTab, anchorId) : null;
-    if (anchorLoc) {
-      anchorLoc.list.splice(anchorLoc.index + 1, 0, qaBlock);
-    } else {
-      curTab.blocks.push(qaBlock);
-    }
-    if (curTab.blocks[curTab.blocks.length - 1].type !== 'text') {
-      curTab.blocks.push({ id: uid('b'), type: 'text', text: '', createdAt: Date.now() + 1 });
-    }
-
-    saveState();
-    if (curDoc.id === state.activeDocId && curTab.id === curDoc.activeTabId) {
-      renderEditor();
-      redrawPageInk();
-      updateInkUi();
-    }
-    showStatus('Explained circled note', false, 2400);
+    insertQaBlockClearingInk(curDoc, curTab, qaBlock, anchorId, keptStrokes);
+    showStatus(isUnderline ? 'Explained underlined note' : 'Explained circled note', false, 2400);
   }).catch(function (err) {
     var msg = (err && err.message) ? err.message : 'Request failed';
-    showStatus('Circle AI error: ' + msg, false, 4000);
+    showStatus('Explain AI error: ' + msg, false, 4000);
   }).then(function () {
     inkAiInFlight = false;
     hideInkAiPreviewBox();
   });
+}
+
+/* ---------- Circle Drag Handle & Move (Non-AI Typed & Handwritten Content) ---------- */
+
+var inkCircleControlsEl = null;
+var inkCircleDropLineEl = null;
+var inkCircleMoveState = null;
+
+function isCircleOverQaBlock(circleStroke, tab) {
+  if (!circleStroke || !tab) { return false; }
+  var bbox = getStrokeBBox(circleStroke);
+  var blockRects = getDomBlockInkRects(tab);
+  for (var i = 0; i < blockRects.length; i++) {
+    var br = blockRects[i];
+    if (!boxesOverlapExpanded(bbox, br, 6, 6)) { continue; }
+    var loc = findBlockLoc(tab, br.id);
+    if (loc && loc.block && loc.block.type === 'qa') {
+      return true;
+    }
+  }
+  return false;
+}
+
+function getCircleMoveTargets(circleStroke, tab) {
+  var allStrokes = getTabInk(tab);
+  var enclosedInk = getEnclosedInkStrokes(circleStroke, allStrokes);
+  var domInfo = extractCircledDomContent(circleStroke, tab);
+  var topBlockIds = [];
+  var seen = {};
+  if (domInfo && domInfo.snippet && Array.isArray(domInfo.blockIds)) {
+    for (var i = 0; i < domInfo.blockIds.length; i++) {
+      var bid = domInfo.blockIds[i];
+      var loc = findBlockLoc(tab, bid);
+      if (!loc || !loc.block || loc.block.type === 'qa') { continue; }
+      /* Resolve to top-level block in tab.blocks so reordering is clean */
+      var topBlock = loc.block;
+      if (loc.list !== tab.blocks) {
+        for (var t = 0; t < tab.blocks.length; t++) {
+          var subLoc = findBlockLoc({ blocks: [tab.blocks[t]] }, bid);
+          if (subLoc) {
+            topBlock = tab.blocks[t];
+            break;
+          }
+        }
+      }
+      if (topBlock && topBlock.type !== 'qa' && !seen[topBlock.id]) {
+        seen[topBlock.id] = true;
+        topBlockIds.push(topBlock.id);
+      }
+    }
+  }
+  return {
+    enclosedInk: enclosedInk,
+    blockIds: topBlockIds
+  };
+}
+
+function ensureCircleMoveControlsEl() {
+  if (inkCircleControlsEl && inkCircleControlsEl.parentNode) {
+    return inkCircleControlsEl;
+  }
+  var scrollEl = document.getElementById('editor-scroll');
+  if (!scrollEl) { return null; }
+
+  var wrap = document.createElement('div');
+  wrap.id = 'ink-circle-controls';
+  wrap.className = 'ink-circle-controls';
+
+  var handle = document.createElement('button');
+  handle.type = 'button';
+  handle.className = 'ink-circle-handle';
+  handle.setAttribute('aria-label', 'Drag to move circled item');
+  handle.setAttribute('title', 'Drag to move');
+  handle.innerHTML =
+    '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+      '<polyline points="5 9 2 12 5 15"></polyline>' +
+      '<polyline points="9 5 12 2 15 5"></polyline>' +
+      '<polyline points="15 19 12 22 9 19"></polyline>' +
+      '<polyline points="19 9 22 12 19 15"></polyline>' +
+      '<line x1="2" y1="12" x2="22" y2="12"></line>' +
+      '<line x1="12" y1="2" x2="12" y2="22"></line>' +
+    '</svg>';
+
+  var delBtn = document.createElement('button');
+  delBtn.type = 'button';
+  delBtn.className = 'ink-circle-delete-btn';
+  delBtn.setAttribute('aria-label', 'Delete circle');
+  delBtn.setAttribute('title', 'Delete circle');
+  delBtn.innerHTML =
+    '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+      '<circle cx="12" cy="12" r="9" stroke-dasharray="3 2"></circle>' +
+      '<line x1="9" y1="9" x2="15" y2="15"></line>' +
+      '<line x1="15" y1="9" x2="9" y2="15"></line>' +
+    '</svg>' +
+    '<span>Delete circle</span>';
+
+  wrap.appendChild(handle);
+  wrap.appendChild(delBtn);
+  scrollEl.appendChild(wrap);
+
+  var dropLine = document.createElement('div');
+  dropLine.id = 'ink-circle-drop-line';
+  dropLine.className = 'ink-circle-drop-line';
+  scrollEl.appendChild(dropLine);
+  inkCircleDropLineEl = dropLine;
+
+  handle.addEventListener('pointerdown', onCircleHandlePointerDown, { passive: false });
+  delBtn.addEventListener('pointerdown', function (e) {
+    e.stopPropagation();
+  }, { passive: true });
+  delBtn.addEventListener('click', function (e) {
+    e.preventDefault();
+    e.stopPropagation();
+    deleteActiveCircleStroke();
+  });
+
+  inkCircleControlsEl = wrap;
+  return wrap;
+}
+
+function positionCircleMoveControls(circleStroke) {
+  if (!inkCircleControlsEl || !circleStroke) { return; }
+  var bbox = getStrokeBBox(circleStroke);
+  var ox = (typeof inkOriginX === 'number') ? inkOriginX : 0;
+  var scrollEl = document.getElementById('editor-scroll');
+  var maxLeft = scrollEl ? Math.max(8, scrollEl.clientWidth - 150) : 600;
+  var left = Math.max(8, Math.min(maxLeft, Math.round(bbox.maxX + ox - 28)));
+  var top = Math.max(6, Math.round(bbox.minY - 38));
+  inkCircleControlsEl.style.left = left + 'px';
+  inkCircleControlsEl.style.top = top + 'px';
+}
+
+function showCircleMoveControls(doc, tab, circleStroke) {
+  if (!doc || !tab || !circleStroke) { return; }
+  if (isCircleOverQaBlock(circleStroke, tab)) {
+    hideCircleMoveControls();
+    return;
+  }
+  var targets = getCircleMoveTargets(circleStroke, tab);
+  if (targets.enclosedInk.length === 0 && targets.blockIds.length === 0) {
+    hideCircleMoveControls();
+    return;
+  }
+  var el = ensureCircleMoveControlsEl();
+  if (!el) { return; }
+  inkCircleMoveState = {
+    docId: doc.id,
+    tabId: tab.id,
+    circleStroke: circleStroke,
+    hasMoved: false,
+    dragging: false
+  };
+  el.classList.remove('has-moved', 'is-dragging');
+  el.classList.add('is-visible');
+  positionCircleMoveControls(circleStroke);
+}
+
+function hideCircleMoveControls() {
+  if (inkCircleMoveState && inkCircleMoveState.dragging) { return; }
+  inkCircleMoveState = null;
+  if (inkCircleControlsEl) {
+    inkCircleControlsEl.classList.remove('is-visible', 'has-moved', 'is-dragging');
+  }
+  if (inkCircleDropLineEl) {
+    inkCircleDropLineEl.classList.remove('is-visible');
+  }
+}
+window.hideCircleMoveControls = hideCircleMoveControls;
+
+function deleteActiveCircleStroke() {
+  if (!inkCircleMoveState || !inkCircleMoveState.circleStroke) {
+    hideCircleMoveControls();
+    return;
+  }
+  var doc = getDocById(inkCircleMoveState.docId);
+  var tab = doc ? doc.tabs.find(function (t) { return t.id === inkCircleMoveState.tabId; }) : null;
+  var strokeToDel = inkCircleMoveState.circleStroke;
+  inkCircleMoveState = null;
+  hideCircleMoveControls();
+  if (!doc || !tab) { return; }
+  pushUndo(doc, 'Delete circle', true);
+  removeClusterFromTab(tab, [strokeToDel]);
+  saveState();
+  if (doc.id === state.activeDocId && tab.id === doc.activeTabId) {
+    redrawPageInk();
+    updateUndoButton();
+    updateInkUi();
+  }
+}
+
+function translateStrokeFromSnapshot(stroke, origPts, dx, dy) {
+  if (!stroke || !Array.isArray(origPts)) { return; }
+  var next = new Array(origPts.length);
+  for (var i = 0; i < origPts.length; i += 2) {
+    next[i] = round1(origPts[i] + dx);
+    next[i + 1] = round1(origPts[i + 1] + dy);
+  }
+  stroke.p = next;
+}
+
+function computeTopBlockDropTarget(tab, movingBlockIds, targetY) {
+  var container = document.getElementById('editor-container');
+  var refCanvas = document.getElementById('page-ink-canvas');
+  if (!container || !tab || !Array.isArray(tab.blocks)) {
+    return { insertIndex: 0, lineY: 0 };
+  }
+  var baseTop = refCanvas
+    ? refCanvas.getBoundingClientRect().top
+    : container.getBoundingClientRect().top;
+
+  var movingSet = {};
+  for (var m = 0; m < movingBlockIds.length; m++) { movingSet[movingBlockIds[m]] = true; }
+
+  var remaining = [];
+  for (var i = 0; i < tab.blocks.length; i++) {
+    var b = tab.blocks[i];
+    if (movingSet[b.id]) { continue; }
+    var el = container.querySelector('[data-block-id="' + b.id + '"]');
+    if (!el) { continue; }
+    var r = el.getBoundingClientRect();
+    remaining.push({
+      block: b,
+      top: r.top - baseTop,
+      bottom: r.bottom - baseTop,
+      cy: (r.top + r.bottom) * 0.5 - baseTop
+    });
+  }
+
+  if (remaining.length === 0) {
+    return { insertIndex: 0, lineY: 16 };
+  }
+
+  for (var k = 0; k < remaining.length; k++) {
+    if (targetY < remaining[k].cy) {
+      var ly = k === 0
+        ? Math.max(4, remaining[0].top - 4)
+        : Math.round((remaining[k - 1].bottom + remaining[k].top) * 0.5);
+      return { insertIndex: k, lineY: ly };
+    }
+  }
+
+  return {
+    insertIndex: remaining.length,
+    lineY: Math.round(remaining[remaining.length - 1].bottom + 4)
+  };
+}
+
+function onCircleHandlePointerDown(e) {
+  if (!inkCircleMoveState || !inkCircleMoveState.circleStroke) { return; }
+  e.preventDefault();
+  e.stopPropagation();
+
+  var doc = getDocById(inkCircleMoveState.docId);
+  var tab = doc ? doc.tabs.find(function (t) { return t.id === inkCircleMoveState.tabId; }) : null;
+  if (!doc || !tab) {
+    hideCircleMoveControls();
+    return;
+  }
+
+  var circleStroke = inkCircleMoveState.circleStroke;
+  var targets = getCircleMoveTargets(circleStroke, tab);
+  var moveStrokes = [circleStroke].concat(targets.enclosedInk);
+  var origSnapshots = moveStrokes.map(function (st) {
+    return Array.isArray(st.p) ? st.p.slice() : [];
+  });
+  var origCircleBBox = getStrokeBBox(circleStroke);
+  var scrollEl = document.getElementById('editor-scroll');
+  var startScrollTop = scrollEl ? scrollEl.scrollTop : 0;
+  var startClientX = e.clientX;
+  var startClientY = e.clientY;
+  var pointerId = e.pointerId;
+  var handleEl = e.currentTarget;
+
+  var container = document.getElementById('editor-container');
+  var refCanvas = document.getElementById('page-ink-canvas');
+  var baseTop = refCanvas
+    ? refCanvas.getBoundingClientRect().top
+    : (container ? container.getBoundingClientRect().top : 0);
+  var origFirstBlockTop = null;
+  if (targets.blockIds.length > 0 && container) {
+    for (var bi = 0; bi < targets.blockIds.length; bi++) {
+      var bEl = container.querySelector('[data-block-id="' + targets.blockIds[bi] + '"]');
+      if (bEl) {
+        bEl.classList.add('ink-circle-moving');
+        if (origFirstBlockTop === null) {
+          origFirstBlockTop = bEl.getBoundingClientRect().top - baseTop;
+        }
+      }
+    }
+  }
+
+  inkCircleMoveState.dragging = true;
+  if (inkCircleControlsEl) {
+    inkCircleControlsEl.classList.add('is-dragging');
+  }
+  try { handleEl.setPointerCapture(pointerId); } catch (err) {}
+
+  var lastDx = 0;
+  var lastDy = 0;
+  var lastDropTarget = null;
+
+  function onMove(ev) {
+    if (ev.pointerId !== pointerId) { return; }
+    ev.preventDefault();
+    ev.stopPropagation();
+    var curScrollTop = scrollEl ? scrollEl.scrollTop : startScrollTop;
+    lastDx = ev.clientX - startClientX;
+    lastDy = (ev.clientY - startClientY) + (curScrollTop - startScrollTop);
+
+    for (var i = 0; i < moveStrokes.length; i++) {
+      translateStrokeFromSnapshot(moveStrokes[i], origSnapshots[i], lastDx, lastDy);
+    }
+    redrawPageInk();
+    positionCircleMoveControls(circleStroke);
+
+    if (targets.blockIds.length > 0 && inkCircleDropLineEl) {
+      lastDropTarget = computeTopBlockDropTarget(tab, targets.blockIds, origCircleBBox.cy + lastDy);
+      inkCircleDropLineEl.style.top = lastDropTarget.lineY + 'px';
+      inkCircleDropLineEl.classList.add('is-visible');
+    }
+  }
+
+  function onUp(ev) {
+    if (ev.pointerId !== pointerId) { return; }
+    ev.preventDefault();
+    ev.stopPropagation();
+    window.removeEventListener('pointermove', onMove);
+    window.removeEventListener('pointerup', onUp);
+    window.removeEventListener('pointercancel', onUp);
+    try { handleEl.releasePointerCapture(pointerId); } catch (err) {}
+
+    if (container) {
+      var movingEls = container.querySelectorAll('.ink-circle-moving');
+      for (var mi = 0; mi < movingEls.length; mi++) {
+        movingEls[mi].classList.remove('ink-circle-moving');
+      }
+    }
+    if (inkCircleDropLineEl) {
+      inkCircleDropLineEl.classList.remove('is-visible');
+    }
+    if (inkCircleControlsEl) {
+      inkCircleControlsEl.classList.remove('is-dragging');
+    }
+    if (inkCircleMoveState) {
+      inkCircleMoveState.dragging = false;
+    }
+
+    var movedDist = Math.hypot(lastDx, lastDy);
+    if (movedDist < 6) {
+      /* Snap back cleanly if it was just a tap */
+      for (var r = 0; r < moveStrokes.length; r++) {
+        moveStrokes[r].p = origSnapshots[r];
+      }
+      redrawPageInk();
+      positionCircleMoveControls(circleStroke);
+      return;
+    }
+
+    /* Restore original coords right before pushUndo so Undo reverts the entire move cleanly */
+    for (var u = 0; u < moveStrokes.length; u++) {
+      moveStrokes[u].p = origSnapshots[u].slice();
+    }
+    pushUndo(doc, targets.blockIds.length > 0 ? 'Move circled block' : 'Move circled ink', true);
+
+    if (targets.blockIds.length > 0) {
+      var dropInfo = lastDropTarget || computeTopBlockDropTarget(tab, targets.blockIds, origCircleBBox.cy + lastDy);
+      var movingSet = {};
+      for (var ms = 0; ms < targets.blockIds.length; ms++) { movingSet[targets.blockIds[ms]] = true; }
+      var movingBlocks = [];
+      var remainingBlocks = [];
+      for (var tb = 0; tb < tab.blocks.length; tb++) {
+        if (movingSet[tab.blocks[tb].id]) {
+          movingBlocks.push(tab.blocks[tb]);
+        } else {
+          remainingBlocks.push(tab.blocks[tb]);
+        }
+      }
+      var idx = Math.max(0, Math.min(remainingBlocks.length, dropInfo.insertIndex));
+      var args = [idx, 0].concat(movingBlocks);
+      Array.prototype.splice.apply(remainingBlocks, args);
+      tab.blocks = remainingBlocks;
+
+      window.__inkSkipNextLayoutShift = true;
+      renderEditor();
+
+      var newCanvas = document.getElementById('page-ink-canvas');
+      var newBaseTop = newCanvas
+        ? newCanvas.getBoundingClientRect().top
+        : (container ? container.getBoundingClientRect().top : 0);
+      var firstMovedEl = container
+        ? container.querySelector('[data-block-id="' + movingBlocks[0].id + '"]')
+        : null;
+      var blockDeltaY = (firstMovedEl && origFirstBlockTop !== null)
+        ? ((firstMovedEl.getBoundingClientRect().top - newBaseTop) - origFirstBlockTop)
+        : lastDy;
+
+      for (var s = 0; s < moveStrokes.length; s++) {
+        translateStrokeFromSnapshot(moveStrokes[s], origSnapshots[s], 0, blockDeltaY);
+      }
+      syncInkCanvasSizeAndRedraw();
+    } else {
+      for (var k = 0; k < moveStrokes.length; k++) {
+        translateStrokeFromSnapshot(moveStrokes[k], origSnapshots[k], lastDx, lastDy);
+      }
+      syncInkCanvasSizeAndRedraw();
+    }
+
+    saveState();
+    updateUndoButton();
+    updateInkUi();
+
+    if (inkCircleMoveState) {
+      inkCircleMoveState.hasMoved = true;
+    }
+    if (inkCircleControlsEl) {
+      inkCircleControlsEl.classList.add('has-moved');
+      positionCircleMoveControls(circleStroke);
+    }
+  }
+
+  window.addEventListener('pointermove', onMove, { passive: false });
+  window.addEventListener('pointerup', onUp, { passive: false });
+  window.addEventListener('pointercancel', onUp, { passive: false });
 }
 
 function buildInkCheckmarkSystemPrompt() {
@@ -1891,6 +2634,7 @@ window.onInkStrokeStarted = function () {
     clearTimeout(inkHoverOcrTimer);
     inkHoverOcrTimer = null;
   }
+  hideCircleMoveControls();
   if (!inkAiInFlight) {
     hideInkAiPreviewBox();
   }
@@ -1911,17 +2655,21 @@ window.onInkStrokeCommitted = function (stroke) {
   if (!doc || !tab) { return; }
   var strokes = getTabInk(tab);
 
-  if (looksLikeTrailingPunctuation(strokes, stroke)) {
+  var pPair = findPunctuationPair(strokes, stroke);
+  if (pPair) {
+    var markedTarget = findMarkedTargetForQuestion(strokes, pPair, tab);
+    if (markedTarget) {
+      runInkAiOnMarkedExplain(doc, tab, markedTarget, pPair);
+      return;
+    }
     runInkAiOnCluster(doc, tab, stroke);
     return;
   }
 
   if (looksLikeCircleStroke(stroke, strokes, tab)) {
-    showInkAiPreviewBox(computeRegionContextBox([stroke], tab), 'Detected ○ Explain', false);
-    inkAiTimer = setTimeout(function () {
-      inkAiTimer = null;
-      runInkAiOnCircle(doc, tab, stroke);
-    }, 1300);
+    if (!isCircleOverQaBlock(stroke, tab)) {
+      showCircleMoveControls(doc, tab, stroke);
+    }
     return;
   }
 

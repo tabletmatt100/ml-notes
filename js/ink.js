@@ -80,7 +80,7 @@ function initPageInk() {
   if (scrollEl) {
     scrollEl.addEventListener('pointerdown', function (e) {
       if (inkModeActive || !isStylusPointer(e)) { return; }
-      if (e.target && e.target.closest && e.target.closest('button, a, summary, select, .qa-input, .block-action-btn')) {
+      if (e.target && e.target.closest && e.target.closest('button, a, summary, select, .qa-input, .block-action-btn, .ink-circle-controls')) {
         return;
       }
       e.preventDefault();
@@ -229,6 +229,9 @@ function setInkMode(active) {
   } else {
     inkTouchGesture = null;
     collapseExpandedQaInputForInk();
+    if (typeof window.hideCircleMoveControls === 'function') {
+      window.hideCircleMoveControls();
+    }
   }
   updateInkUi();
   scheduleInkRedraw();
@@ -1569,6 +1572,9 @@ function clearPageInk() {
   pushUndo(doc, 'Clear page ink', false);
   tab.ink = [];
   collapseExpandedQaInputForInk();
+  if (typeof window.hideCircleMoveControls === 'function') {
+    window.hideCircleMoveControls();
+  }
   saveState();
   redrawPageInk();
   updateUndoButton();
