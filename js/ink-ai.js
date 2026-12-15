@@ -3016,6 +3016,373 @@ function buildInlineOcrSnippet(normBlocks) {
   return pieces.length ? pieces.join(' ') : null;
 }
 
+function findHtmlDiagramTarget(tab, clusterBox) {
+  if (!tab || !clusterBox) { return null; }
+  var container = document.getElementById('editor-container');
+  if (!container) { return null; }
+  var refCanvas = document.getElementById('page-ink-canvas');
+  var baseLeft = refCanvas
+    ? (refCanvas.getBoundingClientRect().left + (typeof inkOriginX === 'number' ? inkOriginX : 0))
+    : container.getBoundingClientRect().left;
+  var baseTop = refCanvas
+    ? refCanvas.getBoundingClientRect().top
+    : container.getBoundingClientRect().top;
+
+  var els = container.querySelectorAll('[data-block-id]');
+  var best = null;
+  var bestScore = 0;
+  var clusterArea = Math.max(1, clusterBox.width * clusterBox.height);
+
+  for (var i = 0; i < els.length; i++) {
+    var el = els[i];
+    var bid = el.getAttribute('data-block-id');
+    if (!bid) { continue; }
+    var loc = findBlockLoc(tab, bid);
+    if (!loc || !loc.block || loc.block.type !== 'html') { continue; }
+    var cardEl = el.querySelector('.html-card') || el;
+    var r = cardEl.getBoundingClientRect();
+    if (r.width <= 0 || r.height <= 0) { continue; }
+
+    var rect = {
+      minX: r.left - baseLeft,
+      maxX: r.right - baseLeft,
+      minY: r.top - baseTop,
+      maxY: r.bottom - baseTop,
+      width: r.width,
+      height: r.height
+    };
+    var pad = 16;
+    var ix1 = Math.max(clusterBox.minX, rect.minX - pad);
+    var iy1 = Math.max(clusterBox.minY, rect.minY - pad);
+    var ix2 = Math.min(clusterBox.maxX, rect.maxX + pad);
+    var iy2 = Math.min(clusterBox.maxY, rect.maxY + pad);
+    if (ix2 <= ix1 || iy2 <= iy1) { continue; }
+
+    var overlapArea = (ix2 - ix1) * (iy2 - iy1);
+    var overlapFrac = overlapArea / clusterArea;
+    var centerInside = (
+      clusterBox.cx >= rect.minX - pad &&
+      clusterBox.cx <= rect.maxX + pad &&
+      clusterBox.cy >= rect.minY - pad &&
+      clusterBox.cy <= rect.maxY + pad
+    );
+    if (!centerInside && overlapFrac < 0.25) { continue; }
+
+    var score = overlapArea + (centerInside ? 10000 : 0);
+    if (score > bestScore) {
+      bestScore = score;
+      best = {
+        blockId: bid,
+        block: loc.block,
+        el: el,
+        cardEl: cardEl,
+        rect: rect,
+        baseLeft: baseLeft,
+        baseTop: baseTop
+      };
+    }
+  }
+  return best;
+}
+
+function collectStrokesOverRect(tab, rect, pad) {
+  var strokes = getTabInk(tab);
+  var out = [];
+  var p = (typeof pad === 'number') ? pad : 18;
+  for (var i = 0; i < strokes.length; i++) {
+    var b = getStrokeBBox(strokes[i]);
+    if (
+      b.maxX >= rect.minX - p &&
+      b.minX <= rect.maxX + p &&
+      b.maxY >= rect.minY - p &&
+      b.minY <= rect.maxY + p
+    ) {
+      out.push(strokes[i]);
+    }
+  }
+  return out;
+}
+
+function serializeSvgToImage(svgEl, drawW, drawH) {
+  return new Promise(function (resolve) {
+    try {
+      var clone = svgEl.cloneNode(true);
+      if (!clone.getAttribute('xmlns')) {
+        clone.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
+      }
+      clone.setAttribute('width', String(Math.max(1, Math.round(drawW))));
+      clone.setAttribute('height', String(Math.max(1, Math.round(drawH))));
+      var prevStyle = clone.getAttribute('style') || '';
+      clone.setAttribute(
+        'style',
+        'font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;' + prevStyle
+      );
+      var svgStr = new XMLSerializer().serializeToString(clone);
+      var img = new Image();
+      img.onload = function () { resolve(img); };
+      img.onerror = function () { resolve(null); };
+      img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svgStr);
+    } catch (e) {
+      resolve(null);
+    }
+  });
+}
+
+function renderHtmlDiagramWithInkPng(htmlTarget, cluster) {
+  var clusterBox = getClusterBBox(cluster);
+  var r = htmlTarget.rect;
+  var pad = 20;
+  var minX = Math.min(r.minX, clusterBox.minX) - pad;
+  var minY = Math.min(r.minY, clusterBox.minY) - pad;
+  var maxX = Math.max(r.maxX, clusterBox.maxX) + pad;
+  var maxY = Math.max(r.maxY, clusterBox.maxY) + pad;
+  var srcW = Math.max(64, maxX - minX);
+  var srcH = Math.max(64, maxY - minY);
+  var maxDim = 1280;
+  var scale = Math.min(2, maxDim / Math.max(srcW, srcH));
+  if (scale <= 0 || !isFinite(scale)) { scale = 1; }
+
+  var svgJobs = [];
+  var roots = [];
+  if (htmlTarget.cardEl) {
+    roots.push(htmlTarget.cardEl);
+    var kids = htmlTarget.cardEl.children || [];
+    for (var i = 0; i < kids.length; i++) {
+      if (kids[i] && kids[i].shadowRoot) {
+        roots.push(kids[i].shadowRoot);
+      }
+    }
+  }
+  for (var ri = 0; ri < roots.length; ri++) {
+    var svgs = roots[ri].querySelectorAll ? roots[ri].querySelectorAll('svg') : [];
+    for (var si = 0; si < svgs.length; si++) {
+      var sEl = svgs[si];
+      var sr = sEl.getBoundingClientRect();
+      if (sr.width > 1 && sr.height > 1) {
+        svgJobs.push({
+          el: sEl,
+          x: sr.left - htmlTarget.baseLeft,
+          y: sr.top - htmlTarget.baseTop,
+          w: sr.width,
+          h: sr.height
+        });
+      }
+    }
+  }
+
+  return Promise.all(svgJobs.map(function (job) {
+    return serializeSvgToImage(job.el, job.w * scale, job.h * scale).then(function (img) {
+      return { job: job, img: img };
+    });
+  })).then(function (loaded) {
+    var canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(srcW * scale));
+    canvas.height = Math.max(1, Math.round(srcH * scale));
+    var ctx = canvas.getContext('2d');
+
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+    ctx.setTransform(scale, 0, 0, scale, 0, 0);
+    for (var li = 0; li < loaded.length; li++) {
+      var item = loaded[li];
+      if (item.img) {
+        ctx.drawImage(item.img, item.job.x - minX, item.job.y - minY, item.job.w, item.job.h);
+      }
+    }
+
+    for (var ci = 0; ci < cluster.length; ci++) {
+      drawStrokeToOffscreenCtx(
+        ctx,
+        cluster[ci],
+        minX,
+        minY,
+        Math.max(2.6, (cluster[ci].w || 1.8) * 1.25),
+        '#d00000'
+      );
+    }
+
+    return canvas.toDataURL('image/png').replace(/^data:image\/png;base64,/, '');
+  });
+}
+
+function buildInkDiagramEditSystemPrompt() {
+  return [
+    'You are a precision SVG/HTML diagram editor for ml-notes.',
+    'The image shows an existing monochrome/grayscale HTML/SVG diagram with the user\'s NEW hand-drawn RED ink strokes overlaid directly on top of it.',
+    'The user message also includes the exact current HTML/SVG source code of that diagram.',
+    '',
+    'OUTPUT STRICT JSON ONLY (no markdown fences, no commentary outside JSON):',
+    '- To update the diagram: {"action": "update", "title": "...", "html": "..."}',
+    '- To delete the entire diagram (only if the user scribbled out the whole diagram): {"action": "delete"}',
+    '',
+    'EDITING RULES:',
+    '- SCRIBBLE / SCRATCH-OUT / X-MARK IN RED = DELETE: Any element, node, box, label, arrow, branch, curve, or region that has red scribbling, zig-zag scratch-outs, or X/cross-out marks drawn over it MUST be removed from the HTML/SVG.',
+    '- CLEAN UP DANGLING PARTS: When deleting a node/box/element, also remove arrows, lines, or labels that were attached solely to that deleted part (unless the user drew a replacement). Keep all other parts of the diagram intact.',
+    '- NEW RED DRAWINGS OR TEXT = ADD / REPLACE: If the user drew new shapes, arrows, or handwritten labels in red (not a scribble-out), add them cleanly into the SVG/HTML (or replace the scribbled-out part if written next to/over it).',
+    '- PRESERVE UNTOUCHED PARTS: Keep existing layout, viewBox, and unaffected elements cleanly intact; do not hallucinate extra content.',
+    '- E-INK STYLING: Output static, self-contained HTML/SVG only (no `<script>`, no external URLs). Use monochrome/grayscale palette (`#fff`, `#f4f4f4`, `#eaeaea`, `#ccc`, `#555`, `#111`), no heavy drop shadows, `max-width: 100%`, and clean SVG `viewBox`.'
+  ].join('\n');
+}
+
+function parseDiagramEditFromGemini(raw) {
+  var cleaned = String(raw || '').trim()
+    .replace(/^```(?:json)?\s*/i, '')
+    .replace(/\s*```$/, '')
+    .trim();
+  if (!cleaned) { return null; }
+
+  var candidates = [cleaned];
+  var objMatch = cleaned.match(/\{[\s\S]*\}/);
+  if (objMatch && objMatch[0] !== cleaned) { candidates.push(objMatch[0]); }
+
+  for (var i = 0; i < candidates.length; i++) {
+    var parsed = null;
+    try {
+      parsed = JSON.parse(repairJsonString(candidates[i]));
+    } catch (e1) {
+      try { parsed = JSON.parse(candidates[i]); } catch (e2) {}
+    }
+    if (!parsed || typeof parsed !== 'object') { continue; }
+    if (parsed.action === 'delete') {
+      return { action: 'delete' };
+    }
+    if (typeof parsed.html === 'string' && parsed.html.trim()) {
+      return {
+        action: 'update',
+        title: (parsed.title !== undefined && parsed.title !== null) ? String(parsed.title) : null,
+        html: parsed.html.trim()
+      };
+    }
+    if (Array.isArray(parsed.blocks) && parsed.blocks.length > 0) {
+      var hb = parsed.blocks.find(function (b) { return b && b.type === 'html' && b.html; });
+      if (hb) {
+        return {
+          action: 'update',
+          title: (hb.title !== undefined && hb.title !== null) ? String(hb.title) : null,
+          html: String(hb.html).trim()
+        };
+      }
+    }
+  }
+  return null;
+}
+
+function ocrEditHtmlDiagram(doc, tab, cluster, htmlTarget) {
+  if (inkAiInFlight) { return; }
+  var apiKey = getGeminiApiKey();
+  if (!apiKey) {
+    showStatus('Set Gemini API key to edit diagram', false, 3200);
+    return;
+  }
+
+  var docId = doc.id;
+  var tabId = tab.id;
+  var blockId = htmlTarget.blockId;
+  var existingHtml = String(htmlTarget.block.html || '');
+  var existingTitle = String(htmlTarget.block.title || '');
+
+  /* Include any other ink strokes overlapping this same diagram so multiple scribbles apply together */
+  var allOver = collectStrokesOverRect(tab, htmlTarget.rect, 18);
+  var activeCluster = cluster.slice();
+  var seenIds = {};
+  for (var i = 0; i < activeCluster.length; i++) {
+    if (activeCluster[i] && activeCluster[i].id) { seenIds[activeCluster[i].id] = true; }
+  }
+  for (var j = 0; j < allOver.length; j++) {
+    var st = allOver[j];
+    if (st && (!st.id || !seenIds[st.id])) {
+      activeCluster.push(st);
+      if (st.id) { seenIds[st.id] = true; }
+    }
+  }
+
+  var r = htmlTarget.rect;
+  var inkBox = getClusterBBox(activeCluster);
+  var normInk = {
+    x1: Math.max(0, Math.min(1, (inkBox.minX - r.minX) / Math.max(1, r.width))).toFixed(2),
+    y1: Math.max(0, Math.min(1, (inkBox.minY - r.minY) / Math.max(1, r.height))).toFixed(2),
+    x2: Math.max(0, Math.min(1, (inkBox.maxX - r.minX) / Math.max(1, r.width))).toFixed(2),
+    y2: Math.max(0, Math.min(1, (inkBox.maxY - r.minY) / Math.max(1, r.height))).toFixed(2)
+  };
+
+  inkAiInFlight = true;
+  showInkAiPreviewBox({
+    minX: Math.min(r.minX, inkBox.minX) - 8,
+    minY: Math.min(r.minY, inkBox.minY) - 8,
+    maxX: Math.max(r.maxX, inkBox.maxX) + 8,
+    maxY: Math.max(r.maxY, inkBox.maxY) + 8
+  }, 'Editing diagram...', true);
+  showStatus('Editing diagram...', true);
+
+  renderHtmlDiagramWithInkPng(htmlTarget, activeCluster).then(function (pngBase64) {
+    var userText = [
+      'Apply the RED ink edits shown on top of the diagram in the image to the existing HTML/SVG below.',
+      'Red ink bounding box (normalized 0..1 relative to diagram): x=' + normInk.x1 + '..' + normInk.x2 + ', y=' + normInk.y1 + '..' + normInk.y2,
+      existingTitle ? ('Current title: ' + existingTitle) : '',
+      'Current HTML/SVG:',
+      existingHtml
+    ].filter(Boolean).join('\n');
+
+    return callGeminiGenerate(
+      GEMINI_MODEL_PRIMARY,
+      apiKey,
+      buildInkDiagramEditSystemPrompt(),
+      [{
+        role: 'user',
+        parts: [
+          { inlineData: { mimeType: 'image/png', data: pngBase64 } },
+          { text: userText }
+        ]
+      }],
+      1,
+      { useTools: false, jsonMode: true }
+    );
+  }).then(function (res) {
+    var edit = parseDiagramEditFromGemini(res.text);
+    if (!edit) {
+      showStatus('Could not apply diagram edit', false, 2400);
+      return;
+    }
+
+    var curDoc = getDocById(docId);
+    if (!curDoc) { return; }
+    var curTab = curDoc.tabs.find(function (t) { return t.id === tabId; });
+    if (!curTab) { return; }
+    var targetLoc = findBlockLoc(curTab, blockId);
+    if (!targetLoc || !targetLoc.block) { return; }
+
+    pushUndo(curDoc, 'Edit diagram with ink', true);
+    removeClusterFromTab(curTab, activeCluster);
+
+    if (edit.action === 'delete') {
+      targetLoc.list.splice(targetLoc.index, 1);
+      if (targetLoc.list.length === 0) {
+        targetLoc.list.push({ id: uid('b'), type: 'text', text: '', createdAt: Date.now() });
+      }
+    } else {
+      targetLoc.block.html = edit.html;
+      if (edit.title !== null) {
+        targetLoc.block.title = edit.title;
+      }
+    }
+
+    saveState();
+    if (curDoc.id === state.activeDocId && curTab.id === curDoc.activeTabId) {
+      renderEditor();
+      redrawPageInk();
+      updateInkUi();
+    }
+    showStatus(edit.action === 'delete' ? 'Deleted diagram' : 'Updated diagram', false, 2400);
+  }).catch(function (err) {
+    var msg = (err && err.message) ? err.message : 'Request failed';
+    showStatus('Diagram edit error: ' + msg, false, 4000);
+  }).then(function () {
+    inkAiInFlight = false;
+    hideInkAiPreviewBox();
+  });
+}
+
 function ocrInkCluster(doc, tab, cluster) {
   if (!doc || !tab || !Array.isArray(cluster) || cluster.length === 0) {
     showStatus('No handwriting to OCR', false, 2000);
@@ -3032,6 +3399,11 @@ function ocrInkCluster(doc, tab, cluster) {
   var docId = doc.id;
   var tabId = tab.id;
   var clusterBox = getClusterBBox(cluster);
+  var htmlTarget = findHtmlDiagramTarget(tab, clusterBox);
+  if (htmlTarget) {
+    ocrEditHtmlDiagram(doc, tab, cluster, htmlTarget);
+    return;
+  }
   var inlineTarget = findInlineOcrTarget(tab, clusterBox);
   var pngBase64 = renderStrokesOnlyPng(cluster);
 
