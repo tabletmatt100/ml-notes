@@ -313,35 +313,97 @@ function getStrokeBottomTipX(stroke) {
   return bestX;
 }
 
+function getStrokePathLength(stroke) {
+  var pts = (stroke && Array.isArray(stroke.p)) ? stroke.p : [];
+  var len = 0;
+  for (var i = 2; i < pts.length; i += 2) {
+    len += Math.hypot(pts[i] - pts[i - 2], pts[i + 1] - pts[i - 1]);
+  }
+  return len;
+}
+
+function looksLikePunctuationStem(stemStroke, stemBox) {
+  if (!stemStroke || !stemBox) { return false; }
+  var pts = Array.isArray(stemStroke.p) ? stemStroke.p : [];
+  if (pts.length < 4) { return false; }
+
+  /* Must be tall enough to be a ? or ! stem, and not a wide word/bar */
+  if (stemBox.height < 12) { return false; }
+  if (stemBox.width > Math.max(stemBox.height * 1.15, 24)) { return false; }
+
+  var startX = pts[0];
+  var startY = pts[1];
+  var endX = pts[pts.length - 2];
+  var endY = pts[pts.length - 1];
+
+  /* Both ? and ! are drawn top-to-bottom: start in upper half, end in lower third */
+  if (endY <= startY + stemBox.height * 0.25) { return false; }
+  if (startY > stemBox.minY + stemBox.height * 0.48) { return false; }
+  if (endY < stemBox.maxY - stemBox.height * 0.35) { return false; }
+
+  var pathLen = getStrokePathLength(stemStroke);
+  var chordLen = Math.hypot(endX - startX, endY - startY);
+
+  /* Reject complex multi-letter/cursive scribbles */
+  if (pathLen > (stemBox.width + stemBox.height) * 2.6) { return false; }
+
+  /* Case A: Vertical/slanted '!' stem (or very narrow fast '?') */
+  if (stemBox.width <= Math.max(10, stemBox.height * 0.48)) {
+    return pathLen <= Math.max(chordLen * 1.85, stemBox.height * 2.0);
+  }
+
+  /* Case B: Curved '?' hook: bulges rightward in upper 75% and ends to the left of maxX */
+  var maxX = -Infinity;
+  var maxXY = stemBox.maxY;
+  for (var i = 0; i < pts.length; i += 2) {
+    if (pts[i] > maxX) {
+      maxX = pts[i];
+      maxXY = pts[i + 1];
+    }
+  }
+  if (maxXY > stemBox.minY + stemBox.height * 0.75) { return false; }
+  if (endX > stemBox.maxX - stemBox.width * 0.12) { return false; }
+
+  return true;
+}
+
 function isDotUnderStem(dotStroke, stemStroke) {
   if (!dotStroke || !stemStroke || dotStroke === stemStroke) { return false; }
+
+  /* Dot must be drawn shortly after its stem */
+  if (dotStroke.ts && stemStroke.ts) {
+    var dt = dotStroke.ts - stemStroke.ts;
+    if (dt < 0 || dt > 1800) { return false; }
+  }
+
   var dotBox = getStrokeBBox(dotStroke);
   var stemBox = getStrokeBBox(stemStroke);
 
-  if (stemBox.height < 9) { return false; }
+  if (!looksLikePunctuationStem(stemStroke, stemBox)) { return false; }
 
-  var maxDotDim = Math.max(20, Math.min(30, stemBox.height * 0.65));
+  /* Dot must be genuinely small (rejects lowercase letters, crossbars, subscripts) */
+  var maxDotDim = Math.max(9, Math.min(13, stemBox.height * 0.42));
   if (dotBox.width > maxDotDim || dotBox.height > maxDotDim) { return false; }
+  if (getStrokePathLength(dotStroke) > 28) { return false; }
 
-  /* Dot must be below the vertical midpoint of the stem (rejects i/j dots above) */
+  /* Dot must sit clearly below the bottom of the stem (not overlapping the middle or on the next line) */
   if (dotBox.cy <= stemBox.cy) { return false; }
-
-  var minYAllowed = stemBox.maxY - Math.max(12, stemBox.height * 0.32);
-  var maxYAllowed = stemBox.maxY + Math.max(40, stemBox.height * 0.95);
+  var minYAllowed = stemBox.maxY - Math.max(4, stemBox.height * 0.12);
+  var maxYAllowed = stemBox.maxY + Math.max(24, stemBox.height * 0.65);
   if (dotBox.minY < minYAllowed || dotBox.minY > maxYAllowed) { return false; }
 
-  /* Reject a normal period "." sitting to the right of a tall letter at the baseline */
-  if (dotBox.cx > stemBox.maxX + 8 && dotBox.cy <= stemBox.maxY + 3) { return false; }
+  /* Reject a normal period "." sitting to the right of a letter at the baseline */
+  if (dotBox.cx > stemBox.maxX + 6 && dotBox.cy <= stemBox.maxY + 4) { return false; }
 
+  /* Dot must align horizontally under the bottom tip / end of the stem */
   var pts = Array.isArray(stemStroke.p) ? stemStroke.p : [];
   var endX = pts.length >= 2 ? pts[pts.length - 2] : stemBox.cx;
   var bottomX = getStrokeBottomTipX(stemStroke);
   var dx = Math.min(
-    Math.abs(dotBox.cx - stemBox.cx),
     Math.abs(dotBox.cx - endX),
     Math.abs(dotBox.cx - bottomX)
   );
-  var maxDx = Math.max(28, stemBox.width * 1.15, stemBox.height * 0.7);
+  var maxDx = Math.max(12, Math.min(22, stemBox.height * 0.45));
   return dx <= maxDx;
 }
 
@@ -352,18 +414,10 @@ function looksLikeTrailingPunctuation(strokes, lastStroke) {
   var lastIdx = strokes.lastIndexOf(lastStroke);
   if (lastIdx <= 0) { return false; }
 
-  /* Case 1: Standard stem-then-dot (? or !) */
-  var startIdx = Math.max(0, lastIdx - 8);
+  /* Only check the 2 immediately preceding strokes (standard stem-then-dot for ? or !) */
+  var startIdx = Math.max(0, lastIdx - 2);
   for (var i = lastIdx - 1; i >= startIdx; i--) {
     if (isDotUnderStem(lastStroke, strokes[i])) {
-      return true;
-    }
-  }
-
-  /* Case 2: Dot drawn slightly before stem (or stem re-drawn right after dot) */
-  var prevStart = Math.max(0, lastIdx - 2);
-  for (var j = lastIdx - 1; j >= prevStart; j--) {
-    if (isDotUnderStem(strokes[j], lastStroke)) {
       return true;
     }
   }
@@ -1255,9 +1309,9 @@ function buildInkAiSystemPrompt() {
     'You are given an image showing gray document blocks labeled with [b-xxx] IDs, with black handwritten stylus ink drawn on top (which may include text, math symbols/LaTeX, circles, underlines, or arrows), plus the full serialized text of the active tab.',
     '',
     'DECIDE WHETHER TO ACT:',
-    '- The stroke detector already noticed a likely trailing "?" or "!" in the black handwritten ink. Be forgiving of fast, slanted, or messy stylus handwriting (e.g., a quick hook+dot for "?" or a slanted line+dot for "!", or a standalone "?" next to a formula/block meaning "explain this").',
-    '- Act if the black handwritten ink ends with (or is) a "?" (question) OR "!" (any edit/insert command — no circle required; e.g., "insert an example!", "add a proof!", "graph sigmoid!", OR circling/underlining a block and writing "remove!", "simplify!", "rewrite!").',
-    '- ONLY return {"action": "none"} if the ink is clearly NOT a question or command (for example, ordinary math notation like a factorial "n!", letters like "i"/"j", or a normal period ".").',
+    '- Verify carefully whether the black handwritten ink actually ends with (or is) a "?" (question) OR "!" (edit/insert command). Do NOT assume a "?" or "!" is present just because this prompt was triggered.',
+    '- Act if the black handwritten ink clearly ends with (or is) a "?" (question) OR "!" (any edit/insert command — no circle required; e.g., "insert an example!", "add a proof!", "graph sigmoid!", OR circling/underlining a block and writing "remove!", "simplify!", "rewrite!").',
+    '- Return {"action": "none"} if there is no actual "?" or "!" (for example, ordinary notes, math notation like a factorial "n!", letters like "i"/"j", subscripts, or a normal period "." / comma ",").',
     '',
     'OUTPUT STRICT JSON ONLY (no markdown fences, no commentary outside JSON):',
     '',
