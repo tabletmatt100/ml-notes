@@ -1792,23 +1792,44 @@ window.onInkStrokeCommitted = function (stroke) {
 
 /* ---------- Hover-Click S Pen OCR (with LaTeX support) ---------- */
 
-function buildInkOcrSystemPrompt() {
-  return [
+function buildInkOcrSystemPrompt(isInline) {
+  var rules = [
     'You are a high-precision handwriting and mathematical OCR engine for ml-notes.',
-    'Transcribe the handwritten black ink in the image into clean ml-notes blocks.',
+    'Transcribe the handwritten black ink in the image into clean, well-formatted ml-notes blocks.',
     '',
     'OUTPUT STRICT JSON ONLY (no markdown fences, no commentary outside JSON):',
     '{"blocks": [ ... ]}',
     '',
     'BLOCK SCHEMAS:',
     '- Standalone equation or formula: {"type": "math", "tex": "..."}  (NO $$ delimiters)',
-    '- Prose or mixed text + inline math: {"type": "text", "text": "... $...$ ..."}',
+    '- Text block (heading, paragraph, list item, or mixed text + inline math): {"type": "text", "text": "... $...$ ..."}',
     '',
-    'RULES:',
+    'FORMATTING & LINE-BREAK RULES:',
+    '- REFLOW WRAPPED LINES: Handwriting often wraps to a new line simply because the writer ran out of horizontal space. Merge wrapped lines that belong to the same sentence, thought, or list item into a single continuous line with spaces—do NOT preserve arbitrary physical line breaks or insert raw "\\n" inside a text block.',
+    '- LOGICAL BREAKS ONLY: Split into separate blocks only when the content logically calls for it (a heading, a new paragraph or distinct idea, each bullet or numbered list item, or a standalone display equation).'
+  ];
+
+  if (isInline) {
+    rules.push(
+      '- INLINE CONTINUATION: This ink is written directly beside an existing line. Transcribe it as a compact inline continuation (no headings or list prefixes unless explicitly written).'
+    );
+  } else {
+    rules.push(
+      '- STRUCTURE & HEADINGS: Format natural structure using ml-notes Markdown prefixes on separate text blocks when appropriate:',
+      '  - Headings: "# ...", "## ...", or "### ..." for titles, underlined/larger headers, or standalone topic labels above notes (prefer "## " or "### " for section headings).',
+      '  - Lists: "- item" for bullet/dashed lists and "1. item" for numbered lists (one item per block).',
+      '  - Emphasis: "**term:** ..." for clear label/definition pairs when helpful, without over-bolding.',
+      '  - Keep simple standalone formulas or short single-thought notes clean without forcing unnecessary headings.'
+    );
+  }
+
+  rules.push(
     '- Preserve exact math symbols, subscripts, superscripts, fractions, matrices, Greek letters, derivatives, integrals, sums, vectors, and hats/bars.',
     '- Escape all LaTeX backslashes properly for valid JSON (e.g. "\\\\frac{1}{n}\\\\sum_{i=1}^n x_i", "\\\\nabla_{\\\\theta} L").',
-    '- Do not add commentary or explanations; transcribe only what is written.'
-  ].join('\n');
+    '- Do not invent content, commentary, or explanations; transcribe and format only what is written.'
+  );
+
+  return rules.join('\n');
 }
 
 function parseOcrBlocksFromGemini(raw) {
@@ -2048,12 +2069,16 @@ function ocrInkCluster(doc, tab, cluster) {
   callGeminiGenerate(
     GEMINI_MODEL_PRIMARY,
     apiKey,
-    buildInkOcrSystemPrompt(),
+    buildInkOcrSystemPrompt(Boolean(inlineTarget)),
     [{
       role: 'user',
       parts: [
         { inlineData: { mimeType: 'image/png', data: pngBase64 } },
-        { text: 'Transcribe this handwritten note/math into ml-notes blocks.' }
+        {
+          text: inlineTarget
+            ? 'Transcribe this handwritten inline continuation into ml-notes blocks, reflowing any wrapped lines.'
+            : 'Transcribe and format this handwritten note/math into clean ml-notes blocks, reflowing wrapped lines and using headings/lists where logical.'
+        }
       ]
     }],
     1,
@@ -2107,6 +2132,9 @@ function ocrInkCluster(doc, tab, cluster) {
     if (!mergedInline) {
       var insertIdx = findInsertionIndexForY(curTab, clusterBox.cy);
       curTab.blocks.splice.apply(curTab.blocks, [insertIdx, 0].concat(normBlocks));
+      if (typeof renumberOrderedLists === 'function') {
+        renumberOrderedLists(curTab.blocks);
+      }
     }
 
     var lastB = curTab.blocks[curTab.blocks.length - 1];
