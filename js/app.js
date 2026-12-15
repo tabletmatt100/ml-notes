@@ -358,6 +358,13 @@ function initEvents() {
   document.getElementById('gemini-page-next').addEventListener('click', function () {
     if (geminiPageIdx < geminiChatTurns.length - 1) { geminiPageIdx++; renderGeminiMessages(); }
   });
+  if (typeof attachHorizontalSwipePagination === 'function') {
+    attachHorizontalSwipePagination(
+      document.getElementById('gemini-ask-window'),
+      function () { if (geminiPageIdx > 0) { geminiPageIdx--; renderGeminiMessages(); } },
+      function () { if (geminiPageIdx < geminiChatTurns.length - 1) { geminiPageIdx++; renderGeminiMessages(); } }
+    );
+  }
   document.getElementById('gemini-ask-form').addEventListener('submit', function (e) {
     e.preventDefault();
     submitPopupFollowup();

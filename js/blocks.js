@@ -1358,6 +1358,85 @@ function dockPopupInline() {
   if (qaInp) { setTimeout(function () { qaInp.focus(); }, 10); }
 }
 
+function attachHorizontalSwipePagination(containerEl, onPrev, onNext) {
+  if (!containerEl) { return; }
+  var swipe = null;
+
+  function canAncestorScrollHorizontally(target, root, dx) {
+    var el = (target && target.nodeType === 1) ? target : (target && target.parentElement);
+    while (el && el !== root && el !== document.body) {
+      if (el.scrollWidth > el.clientWidth + 4) {
+        var ov = window.getComputedStyle ? window.getComputedStyle(el).overflowX : '';
+        if (ov === 'auto' || ov === 'scroll') {
+          if (dx < 0 && el.scrollLeft + el.clientWidth < el.scrollWidth - 2) { return true; }
+          if (dx > 0 && el.scrollLeft > 2) { return true; }
+        }
+      }
+      el = el.parentElement;
+    }
+    return false;
+  }
+
+  containerEl.addEventListener('touchstart', function (e) {
+    if (!e.touches || e.touches.length !== 1) {
+      swipe = null;
+      return;
+    }
+    var tgt = e.target;
+    if (tgt && tgt.closest && tgt.closest('textarea, input')) {
+      swipe = null;
+      return;
+    }
+    var t = e.touches[0];
+    swipe = {
+      startX: t.clientX,
+      startY: t.clientY,
+      startTime: Date.now(),
+      target: tgt,
+      cancelled: false
+    };
+  }, { passive: true });
+
+  containerEl.addEventListener('touchmove', function (e) {
+    if (!swipe) { return; }
+    if (!e.touches || e.touches.length !== 1) {
+      swipe.cancelled = true;
+    }
+  }, { passive: true });
+
+  containerEl.addEventListener('touchcancel', function () {
+    swipe = null;
+  }, { passive: true });
+
+  containerEl.addEventListener('touchend', function (e) {
+    if (!swipe || swipe.cancelled) {
+      swipe = null;
+      return;
+    }
+    var t = e.changedTouches && e.changedTouches[0];
+    if (!t) {
+      swipe = null;
+      return;
+    }
+    var dx = t.clientX - swipe.startX;
+    var dy = t.clientY - swipe.startY;
+    var dt = Date.now() - swipe.startTime;
+    var startTarget = swipe.target;
+    swipe = null;
+
+    if (dt >= 900) { return; }
+    if (Math.abs(dx) < 45 || Math.abs(dx) <= Math.abs(dy) * 1.35) { return; }
+    if (canAncestorScrollHorizontally(startTarget, containerEl, dx)) { return; }
+
+    if (dx < 0 && typeof onNext === 'function') {
+      onNext();
+    } else if (dx > 0 && typeof onPrev === 'function') {
+      onPrev();
+    }
+  }, { passive: true });
+}
+window.attachHorizontalSwipePagination = attachHorizontalSwipePagination;
+
 function buildQaBlock(block, idx, tab) {
   if (!Array.isArray(block.turns) || block.turns.length === 0) {
     block.turns = [{ q: '', a: '', sources: [] }];
@@ -1572,6 +1651,12 @@ function buildQaBlock(block, idx, tab) {
     if (e.target.closest && e.target.closest('.qa-next')) {
       if (block.pageIdx < block.turns.length - 1) { block.pageIdx++; saveState(); renderQaTurn(); }
     }
+  });
+
+  attachHorizontalSwipePagination(wrap, function () {
+    if (block.pageIdx > 0) { block.pageIdx--; saveState(); renderQaTurn(); }
+  }, function () {
+    if (block.pageIdx < block.turns.length - 1) { block.pageIdx++; saveState(); renderQaTurn(); }
   });
 
   inp.addEventListener('keydown', function (e) {

@@ -743,6 +743,25 @@ function findTouchClickableUnderInkPointer(clientX, clientY) {
   return (found && !found.disabled) ? found : null;
 }
 
+function findQaBlockUnderInkPointer(clientX, clientY) {
+  if (typeof document.elementsFromPoint === 'function') {
+    var els = document.elementsFromPoint(clientX, clientY);
+    for (var i = 0; i < els.length; i++) {
+      var el = els[i];
+      if (!el || el === inkCanvasEl) { continue; }
+      var qa = el.closest ? el.closest('.block-qa') : null;
+      if (qa) { return qa; }
+    }
+    return null;
+  }
+  if (!inkCanvasEl) { return null; }
+  var prevPe = inkCanvasEl.style.pointerEvents;
+  inkCanvasEl.style.pointerEvents = 'none';
+  var under = document.elementFromPoint(clientX, clientY);
+  inkCanvasEl.style.pointerEvents = prevPe;
+  return (under && under.closest) ? under.closest('.block-qa') : null;
+}
+
 function findQaInputUnderInkPointer(clientX, clientY) {
   var inputs = document.querySelectorAll('#editor-container .inline-qa-input');
   for (var i = 0; i < inputs.length; i++) {
@@ -827,6 +846,8 @@ function onInkPointerDown(e) {
       startY: e.clientY,
       lastY: e.clientY,
       moved: false,
+      axis: null,
+      qaBlockEl: findQaBlockUnderInkPointer(e.clientX, e.clientY),
       startTime: Date.now()
     };
     try { inkCanvasEl.setPointerCapture(e.pointerId); } catch (err) {}
@@ -925,8 +946,13 @@ function onInkPointerMove(e) {
     var tdy = e.clientY - inkTouchGesture.startY;
     if (!inkTouchGesture.moved && (tdx * tdx + tdy * tdy > 100)) {
       inkTouchGesture.moved = true;
+      if (inkTouchGesture.qaBlockEl && Math.abs(tdx) > Math.abs(tdy) * 1.25) {
+        inkTouchGesture.axis = 'x';
+      } else {
+        inkTouchGesture.axis = 'y';
+      }
     }
-    if (inkTouchGesture.moved) {
+    if (inkTouchGesture.moved && inkTouchGesture.axis !== 'x') {
       var scrollEl = document.getElementById('editor-scroll');
       if (scrollEl) {
         scrollEl.scrollTop -= (e.clientY - inkTouchGesture.lastY);
@@ -1079,8 +1105,21 @@ function onInkPointerUp(e) {
   if (inkTouchGesture && e.pointerId === inkTouchGesture.pointerId) {
     e.preventDefault();
     try { inkCanvasEl.releasePointerCapture(e.pointerId); } catch (err) {}
-    var wasTap = e.type === 'pointerup' && !inkTouchGesture.moved && (Date.now() - inkTouchGesture.startTime < 500);
+    var gesture = inkTouchGesture;
+    var wasTap = e.type === 'pointerup' && !gesture.moved && (Date.now() - gesture.startTime < 500);
     inkTouchGesture = null;
+    if (e.type === 'pointerup' && gesture.qaBlockEl && gesture.axis === 'x') {
+      var sdx = e.clientX - gesture.startX;
+      var sdy = e.clientY - gesture.startY;
+      var sdt = Date.now() - gesture.startTime;
+      if (sdt < 900 && Math.abs(sdx) >= 45 && Math.abs(sdx) > Math.abs(sdy) * 1.35) {
+        var navBtn = gesture.qaBlockEl.querySelector(sdx < 0 ? '.qa-next' : '.qa-prev');
+        if (navBtn && !navBtn.disabled) {
+          navBtn.click();
+        }
+      }
+      return;
+    }
     if (wasTap && inkModeActive) {
       var hitEl = findTouchClickableUnderInkPointer(e.clientX, e.clientY);
       if (hitEl) {
