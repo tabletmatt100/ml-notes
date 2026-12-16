@@ -1533,6 +1533,7 @@ function openGeminiPopupWithAnswer(q, a, sources, backend, agyConvId) {
 }
 
 function closeGeminiPopup() {
+  stopGeminiVoice();
   var ov = document.getElementById('gemini-ask-overlay');
   var inp = document.getElementById('gemini-ask-input');
   if (inp) {
@@ -1569,6 +1570,13 @@ function submitPopupFollowup(overrideItem) {
   if (!inp && !overrideItem) { return; }
   var q = overrideItem ? String(overrideItem.q || '').trim() : inp.value.trim();
   if (!q) { return; }
+
+  if (!overrideItem && geminiVoiceState.ws && geminiVoiceState.ws.readyState === 1 && geminiVoiceState.ready) {
+    inp.value = '';
+    inp.style.height = '';
+    sendGeminiVoiceTextTurn(q);
+    return;
+  }
 
   var useAgy = overrideItem ? (overrideItem.backend === 'agy') : (popupBackend === 'agy');
   var useSearch = overrideItem ? Boolean(overrideItem.webSearch) : Boolean(popupWebSearch);
@@ -1657,3 +1665,518 @@ function focusEditorBottom() {
     try { lastEl.scrollIntoView({ block: 'nearest' }); } catch (e) {}
   }
 }
+
+/* ---------- Gemini Live Real-Time Voice Mode (BidiGenerateContent) ---------- */
+var GEMINI_LIVE_MODEL_PRIMARY = 'models/gemini-4-live';
+var GEMINI_LIVE_MODEL_FALLBACK = 'models/gemini-2.5-flash-native-audio-latest';
+var GEMINI_LIVE_VOICE_NAME = 'Aoede';
+
+var geminiVoiceState = {
+  active: false,
+  ready: false,
+  muted: false,
+  ws: null,
+  stream: null,
+  captureCtx: null,
+  playCtx: null,
+  sourceNode: null,
+  procNode: null,
+  zeroGain: null,
+  workletUrl: null,
+  activeSources: [],
+  nextPlayTime: 0,
+  activeTurnIdx: -1,
+  renderTimer: null,
+  triedFallback: false
+};
+
+function getGeminiMicSvg(muted) {
+  if (muted) {
+    return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+      '<line x1="2" y1="2" x2="22" y2="22"></line>' +
+      '<path d="M18.89 13.23A7.12 7.12 0 0 0 19 12v-2"></path>' +
+      '<path d="M5 10v2a7 7 0 0 0 12 5"></path>' +
+      '<path d="M15 9.34V5a3 3 0 0 0-5.68-1.33"></path>' +
+      '<path d="M9 9v3a3 3 0 0 0 5.12 2.12"></path>' +
+      '<line x1="12" y1="19" x2="12" y2="22"></line>' +
+    '</svg>';
+  }
+  return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+    '<rect x="9" y="2" width="6" height="12" rx="3"></rect>' +
+    '<path d="M5 10v2a7 7 0 0 0 14 0v-2"></path>' +
+    '<line x1="12" y1="19" x2="12" y2="22"></line>' +
+  '</svg>';
+}
+
+function setGeminiVoiceUi(stateName, statusText) {
+  var bar = document.getElementById('gemini-voice-bar');
+  var statusEl = document.getElementById('gemini-voice-status');
+  var voiceBtn = document.getElementById('gemini-voice-btn');
+  var topBtn = document.getElementById('voice-toggle-btn');
+  var muteBtn = document.getElementById('gemini-voice-mute');
+  if (bar) {
+    bar.classList.toggle('is-visible', Boolean(stateName));
+    bar.classList.remove('state-connecting', 'state-listening', 'state-speaking', 'state-muted', 'state-error');
+    if (stateName) { bar.classList.add('state-' + stateName); }
+  }
+  if (statusEl && typeof statusText === 'string') {
+    statusEl.textContent = statusText;
+  }
+  var on = Boolean(geminiVoiceState.active);
+  if (voiceBtn) {
+    voiceBtn.classList.toggle('is-active', on);
+    voiceBtn.setAttribute('aria-label', on ? 'Stop Gemini Live voice (Alt+V)' : 'Start Gemini Live voice (Alt+V)');
+    voiceBtn.setAttribute('title', on ? 'Stop Gemini Live voice (Alt+V)' : 'Start Gemini Live voice (Alt+V)');
+  }
+  if (topBtn) {
+    topBtn.classList.toggle('is-active', on);
+    topBtn.setAttribute('aria-pressed', on ? 'true' : 'false');
+  }
+  if (muteBtn) {
+    muteBtn.classList.toggle('is-muted', Boolean(geminiVoiceState.muted));
+    muteBtn.setAttribute('aria-label', geminiVoiceState.muted ? 'Unmute microphone' : 'Mute microphone');
+    muteBtn.setAttribute('title', geminiVoiceState.muted ? 'Unmute microphone' : 'Mute microphone');
+    muteBtn.innerHTML = getGeminiMicSvg(Boolean(geminiVoiceState.muted));
+  }
+}
+
+function geminiBytesToBase64(uint8) {
+  var bin = '';
+  var chunkSize = 8192;
+  for (var i = 0; i < uint8.length; i += chunkSize) {
+    var sub = uint8.subarray(i, Math.min(i + chunkSize, uint8.length));
+    bin += String.fromCharCode.apply(null, sub);
+  }
+  return btoa(bin);
+}
+
+function geminiBase64ToBytes(b64) {
+  var bin = atob(b64);
+  var out = new Uint8Array(bin.length);
+  for (var i = 0; i < bin.length; i++) { out[i] = bin.charCodeAt(i); }
+  return out;
+}
+
+function downsampleTo16kInt16(float32, inRate) {
+  var outRate = 16000;
+  if (inRate === outRate) {
+    var direct = new Int16Array(float32.length);
+    for (var i = 0; i < float32.length; i++) {
+      var s = Math.max(-1, Math.min(1, float32[i]));
+      direct[i] = s < 0 ? s * 32768 : s * 32767;
+    }
+    return direct;
+  }
+  var ratio = inRate / outRate;
+  var outLen = Math.floor(float32.length / ratio);
+  var out = new Int16Array(outLen);
+  for (var j = 0; j < outLen; j++) {
+    var pos = j * ratio;
+    var idx = Math.floor(pos);
+    var frac = pos - idx;
+    var a = float32[idx] || 0;
+    var b = float32[Math.min(idx + 1, float32.length - 1)] || a;
+    var val = Math.max(-1, Math.min(1, a + (b - a) * frac));
+    out[j] = val < 0 ? val * 32768 : val * 32767;
+  }
+  return out;
+}
+
+function scheduleGeminiVoiceRender(immediate) {
+  if (immediate) {
+    if (geminiVoiceState.renderTimer) {
+      clearTimeout(geminiVoiceState.renderTimer);
+      geminiVoiceState.renderTimer = null;
+    }
+    renderGeminiMessages();
+    return;
+  }
+  if (!geminiVoiceState.renderTimer) {
+    geminiVoiceState.renderTimer = setTimeout(function () {
+      geminiVoiceState.renderTimer = null;
+      renderGeminiMessages();
+    }, 220);
+  }
+}
+
+function flushGeminiVoicePlayback() {
+  var sources = geminiVoiceState.activeSources;
+  geminiVoiceState.activeSources = [];
+  for (var i = 0; i < sources.length; i++) {
+    try { sources[i].stop(); } catch (e) {}
+    try { sources[i].disconnect(); } catch (e2) {}
+  }
+  geminiVoiceState.nextPlayTime = 0;
+  if (geminiVoiceState.active && geminiVoiceState.ready) {
+    setGeminiVoiceUi(geminiVoiceState.muted ? 'muted' : 'listening', geminiVoiceState.muted ? 'Muted' : 'Listening');
+  }
+}
+
+function playGeminiVoicePcmChunk(b64Data, mimeType) {
+  var ctx = geminiVoiceState.playCtx;
+  if (!ctx || !geminiVoiceState.active) { return; }
+  if (ctx.state === 'suspended') { ctx.resume().catch(function () {}); }
+  var rate = 24000;
+  var rm = String(mimeType || '').match(/rate=(\d+)/);
+  if (rm) {
+    var parsedRate = parseInt(rm[1], 10);
+    if (parsedRate >= 8000 && parsedRate <= 96000) { rate = parsedRate; }
+  }
+  var bytes = geminiBase64ToBytes(b64Data);
+  var sampleCount = Math.floor(bytes.byteLength / 2);
+  if (sampleCount <= 0) { return; }
+  var view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  var audioBuf = ctx.createBuffer(1, sampleCount, rate);
+  var chan = audioBuf.getChannelData(0);
+  for (var i = 0; i < sampleCount; i++) {
+    chan[i] = view.getInt16(i * 2, true) / 32768;
+  }
+  var src = ctx.createBufferSource();
+  src.buffer = audioBuf;
+  src.connect(ctx.destination);
+  var now = ctx.currentTime;
+  var startAt = geminiVoiceState.nextPlayTime > now + 0.01 ? geminiVoiceState.nextPlayTime : now + 0.02;
+  geminiVoiceState.nextPlayTime = startAt + audioBuf.duration;
+  geminiVoiceState.activeSources.push(src);
+  setGeminiVoiceUi('speaking', 'Speaking');
+  src.onended = function () {
+    var idx = geminiVoiceState.activeSources.indexOf(src);
+    if (idx !== -1) { geminiVoiceState.activeSources.splice(idx, 1); }
+    if (geminiVoiceState.activeSources.length === 0 && geminiVoiceState.active && geminiVoiceState.ready) {
+      setGeminiVoiceUi(geminiVoiceState.muted ? 'muted' : 'listening', geminiVoiceState.muted ? 'Muted' : 'Listening');
+    }
+  };
+  try { src.start(startAt); } catch (e) {}
+}
+
+function sendGeminiVoicePcm16(int16Arr) {
+  var ws = geminiVoiceState.ws;
+  if (!ws || ws.readyState !== 1 || !geminiVoiceState.ready || geminiVoiceState.muted) { return; }
+  var bytes = new Uint8Array(int16Arr.buffer, int16Arr.byteOffset, int16Arr.byteLength);
+  ws.send(JSON.stringify({
+    realtimeInput: {
+      audio: {
+        mimeType: 'audio/pcm;rate=16000',
+        data: geminiBytesToBase64(bytes)
+      }
+    }
+  }));
+}
+
+function sendGeminiVoiceTextTurn(text) {
+  var ws = geminiVoiceState.ws;
+  if (!ws || ws.readyState !== 1 || !geminiVoiceState.ready) { return; }
+  flushGeminiVoicePlayback();
+  var idx = geminiChatTurns.push({ q: text, a: '', sources: [], backend: 'gemini' }) - 1;
+  geminiVoiceState.activeTurnIdx = idx;
+  geminiPageIdx = idx;
+  scheduleGeminiVoiceRender(true);
+  ws.send(JSON.stringify({
+    clientContent: {
+      turns: [{ role: 'user', parts: [{ text: text }] }],
+      turnComplete: true
+    }
+  }));
+}
+
+function handleGeminiLiveMessage(obj) {
+  if (!obj || typeof obj !== 'object') { return; }
+  if (obj.setupComplete) {
+    geminiVoiceState.ready = true;
+    setGeminiVoiceUi(geminiVoiceState.muted ? 'muted' : 'listening', geminiVoiceState.muted ? 'Muted' : 'Listening');
+    return;
+  }
+  var sc = obj.serverContent;
+  if (!sc) { return; }
+
+  if (sc.interrupted) {
+    flushGeminiVoicePlayback();
+    geminiVoiceState.activeTurnIdx = -1;
+    scheduleGeminiVoiceRender(true);
+  }
+
+  if (sc.inputTranscription && sc.inputTranscription.text) {
+    if (geminiVoiceState.activeTurnIdx < 0 || !geminiChatTurns[geminiVoiceState.activeTurnIdx] || geminiChatTurns[geminiVoiceState.activeTurnIdx].a) {
+      geminiVoiceState.activeTurnIdx = geminiChatTurns.push({ q: '', a: '', sources: [], backend: 'gemini' }) - 1;
+      geminiPageIdx = geminiVoiceState.activeTurnIdx;
+    }
+    geminiChatTurns[geminiVoiceState.activeTurnIdx].q += sc.inputTranscription.text;
+    scheduleGeminiVoiceRender(false);
+  }
+
+  if (sc.outputTranscription && sc.outputTranscription.text) {
+    if (geminiVoiceState.activeTurnIdx < 0 || !geminiChatTurns[geminiVoiceState.activeTurnIdx]) {
+      geminiVoiceState.activeTurnIdx = geminiChatTurns.push({ q: '(Voice)', a: '', sources: [], backend: 'gemini' }) - 1;
+      geminiPageIdx = geminiVoiceState.activeTurnIdx;
+    }
+    geminiChatTurns[geminiVoiceState.activeTurnIdx].a += sc.outputTranscription.text;
+    scheduleGeminiVoiceRender(false);
+  }
+
+  if (sc.modelTurn && Array.isArray(sc.modelTurn.parts)) {
+    for (var i = 0; i < sc.modelTurn.parts.length; i++) {
+      var part = sc.modelTurn.parts[i];
+      if (part && part.inlineData && part.inlineData.data && /^audio\/pcm/i.test(part.inlineData.mimeType || '')) {
+        playGeminiVoicePcmChunk(part.inlineData.data, part.inlineData.mimeType);
+      }
+    }
+  }
+
+  if (sc.turnComplete) {
+    geminiVoiceState.activeTurnIdx = -1;
+    scheduleGeminiVoiceRender(true);
+  }
+}
+
+function startGeminiMicCapture(stream) {
+  var AudioCtx = window.AudioContext || window.webkitAudioContext;
+  var ctx = new AudioCtx();
+  geminiVoiceState.captureCtx = ctx;
+  if (ctx.state === 'suspended') { ctx.resume().catch(function () {}); }
+  var src = ctx.createMediaStreamSource(stream);
+  geminiVoiceState.sourceNode = src;
+  var zero = ctx.createGain();
+  zero.gain.value = 0;
+  geminiVoiceState.zeroGain = zero;
+
+  function attachScriptFallback() {
+    var sp = ctx.createScriptProcessor(4096, 1, 1);
+    geminiVoiceState.procNode = sp;
+    sp.onaudioprocess = function (ev) {
+      if (!geminiVoiceState.active || !geminiVoiceState.ready || geminiVoiceState.muted) { return; }
+      sendGeminiVoicePcm16(downsampleTo16kInt16(ev.inputBuffer.getChannelData(0), ctx.sampleRate));
+    };
+    src.connect(sp);
+    sp.connect(zero);
+    zero.connect(ctx.destination);
+  }
+
+  if (ctx.audioWorklet && typeof AudioWorkletNode !== 'undefined') {
+    var workletCode =
+      'class GeminiPcmProcessor extends AudioWorkletProcessor {' +
+        'constructor() { super(); this._buf = new Int16Array(1600); this._pos = 0; }' +
+        'process(inputs) {' +
+          'const inp = inputs[0] && inputs[0][0];' +
+          'if (!inp) return true;' +
+          'const ratio = sampleRate / 16000;' +
+          'const outLen = Math.floor(inp.length / ratio);' +
+          'for (let i = 0; i < outLen; i++) {' +
+            'const p = i * ratio; const idx = Math.floor(p); const frac = p - idx;' +
+            'const a = inp[idx] || 0; const b = inp[Math.min(idx + 1, inp.length - 1)] || a;' +
+            'const v = Math.max(-1, Math.min(1, a + (b - a) * frac));' +
+            'this._buf[this._pos++] = v < 0 ? v * 32768 : v * 32767;' +
+            'if (this._pos >= this._buf.length) {' +
+              'const chunk = this._buf; this._buf = new Int16Array(1600); this._pos = 0;' +
+              'this.port.postMessage(chunk.buffer, [chunk.buffer]);' +
+            '}' +
+          '}' +
+          'return true;' +
+        '}' +
+      '}' +
+      'registerProcessor("gemini-pcm-processor", GeminiPcmProcessor);';
+    var url = URL.createObjectURL(new Blob([workletCode], { type: 'application/javascript' }));
+    geminiVoiceState.workletUrl = url;
+    ctx.audioWorklet.addModule(url).then(function () {
+      if (!geminiVoiceState.active || geminiVoiceState.captureCtx !== ctx) { return; }
+      var node = new AudioWorkletNode(ctx, 'gemini-pcm-processor');
+      geminiVoiceState.procNode = node;
+      node.port.onmessage = function (ev) {
+        if (!geminiVoiceState.active || !geminiVoiceState.ready || geminiVoiceState.muted) { return; }
+        sendGeminiVoicePcm16(new Int16Array(ev.data));
+      };
+      src.connect(node);
+      node.connect(zero);
+      zero.connect(ctx.destination);
+    }).catch(function () {
+      if (geminiVoiceState.active && geminiVoiceState.captureCtx === ctx) { attachScriptFallback(); }
+    });
+  } else {
+    attachScriptFallback();
+  }
+}
+
+function connectGeminiLiveSocket(apiKey, modelName) {
+  var wsUrl = 'wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key=' + encodeURIComponent(apiKey);
+  var ws = new WebSocket(wsUrl);
+  ws.binaryType = 'arraybuffer';
+  geminiVoiceState.ws = ws;
+  geminiVoiceState.ready = false;
+
+  ws.onopen = function () {
+    if (geminiVoiceState.ws !== ws || !geminiVoiceState.active) {
+      try { ws.close(); } catch (e) {}
+      return;
+    }
+    var doc = getActiveDoc();
+    var tab = getActiveTab(doc);
+    var srcCtx = formatAttachedSourcesForPrompt(doc);
+    var sysPrompt =
+      'You are a concise, direct spoken ML & math tutor helping the user with their current note. ' +
+      'Speak naturally in plain English: do not read raw LaTeX syntax aloud (say "x squared" or "theta" instead of dollar signs or backslashes). ' +
+      'Keep answers brief (2 to 4 sentences) unless asked to go deeper.\n\n' +
+      (srcCtx ? (srcCtx + '\n\n') : '') +
+      serializeTabForAi(doc, tab);
+
+    ws.send(JSON.stringify({
+      setup: {
+        model: modelName,
+        generationConfig: {
+          responseModalities: ['AUDIO'],
+          speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: GEMINI_LIVE_VOICE_NAME } } }
+        },
+        systemInstruction: { parts: [{ text: sysPrompt }] },
+        inputAudioTranscription: {},
+        outputAudioTranscription: {}
+      }
+    }));
+  };
+
+  ws.onmessage = function (ev) {
+    if (geminiVoiceState.ws !== ws || !geminiVoiceState.active) { return; }
+    var parseText = function (txt) {
+      try { handleGeminiLiveMessage(JSON.parse(txt)); } catch (e) {}
+    };
+    if (typeof ev.data === 'string') {
+      parseText(ev.data);
+    } else if (ev.data instanceof ArrayBuffer) {
+      parseText(new TextDecoder('utf-8').decode(new Uint8Array(ev.data)));
+    } else if (ev.data && typeof ev.data.text === 'function') {
+      ev.data.text().then(parseText).catch(function () {});
+    }
+  };
+
+  ws.onerror = function () {
+    if (geminiVoiceState.ws !== ws || !geminiVoiceState.active) { return; }
+    setGeminiVoiceUi('error', 'Connection error');
+  };
+
+  ws.onclose = function (ev) {
+    if (geminiVoiceState.ws !== ws) { return; }
+    var wasReady = geminiVoiceState.ready;
+    geminiVoiceState.ws = null;
+    geminiVoiceState.ready = false;
+    if (!geminiVoiceState.active) { return; }
+    var reason = (ev && ev.reason) ? ev.reason : '';
+    if (!wasReady && !geminiVoiceState.triedFallback && modelName === GEMINI_LIVE_MODEL_PRIMARY && !/api key|unauthenticated|permission/i.test(reason)) {
+      geminiVoiceState.triedFallback = true;
+      setGeminiVoiceUi('connecting', 'Retrying live model...');
+      connectGeminiLiveSocket(apiKey, GEMINI_LIVE_MODEL_FALLBACK);
+      return;
+    }
+    stopGeminiVoice(reason || ('Disconnected (' + (ev ? ev.code : 0) + ')'));
+  };
+}
+
+function startGeminiVoice() {
+  if (geminiVoiceState.active) { return; }
+  var ov = document.getElementById('gemini-ask-overlay');
+  if (ov && !ov.classList.contains('open')) {
+    captureEditorFocus();
+    ov.classList.add('open');
+    renderGeminiMessages();
+  }
+  var apiKey = getGeminiApiKey();
+  if (!apiKey) {
+    var entered = window.prompt('Paste your Gemini API key (saved ONLY to localStorage):', '');
+    if (!entered || !entered.trim()) { return; }
+    apiKey = entered.trim();
+    setGeminiApiKey(apiKey);
+  }
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    setGeminiVoiceUi('error', 'Mic requires HTTPS or localhost');
+    return;
+  }
+  var AudioCtx = window.AudioContext || window.webkitAudioContext;
+  if (!AudioCtx) {
+    setGeminiVoiceUi('error', 'Web Audio not supported');
+    return;
+  }
+
+  geminiVoiceState.active = true;
+  geminiVoiceState.ready = false;
+  geminiVoiceState.muted = false;
+  geminiVoiceState.triedFallback = false;
+  geminiVoiceState.activeTurnIdx = -1;
+  geminiVoiceState.nextPlayTime = 0;
+
+  var playCtx = new AudioCtx();
+  geminiVoiceState.playCtx = playCtx;
+  if (playCtx.state === 'suspended') { playCtx.resume().catch(function () {}); }
+
+  setGeminiVoiceUi('connecting', 'Connecting...');
+
+  navigator.mediaDevices.getUserMedia({
+    audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true }
+  }).then(function (stream) {
+    if (!geminiVoiceState.active) {
+      stream.getTracks().forEach(function (t) { t.stop(); });
+      return;
+    }
+    geminiVoiceState.stream = stream;
+    startGeminiMicCapture(stream);
+    connectGeminiLiveSocket(apiKey, GEMINI_LIVE_MODEL_PRIMARY);
+  }).catch(function (err) {
+    var msg = (err && err.name === 'NotAllowedError')
+      ? 'Mic permission denied'
+      : ((err && err.message) ? err.message : 'Mic unavailable');
+    stopGeminiVoice(msg);
+  });
+}
+
+function stopGeminiVoice(errorMessage) {
+  geminiVoiceState.active = false;
+  geminiVoiceState.ready = false;
+  geminiVoiceState.muted = false;
+  geminiVoiceState.activeTurnIdx = -1;
+  if (geminiVoiceState.renderTimer) {
+    clearTimeout(geminiVoiceState.renderTimer);
+    geminiVoiceState.renderTimer = null;
+  }
+  flushGeminiVoicePlayback();
+  if (geminiVoiceState.ws) {
+    var ws = geminiVoiceState.ws;
+    geminiVoiceState.ws = null;
+    try { ws.close(); } catch (e) {}
+  }
+  if (geminiVoiceState.procNode) { try { geminiVoiceState.procNode.disconnect(); } catch (e) {} geminiVoiceState.procNode = null; }
+  if (geminiVoiceState.sourceNode) { try { geminiVoiceState.sourceNode.disconnect(); } catch (e) {} geminiVoiceState.sourceNode = null; }
+  if (geminiVoiceState.zeroGain) { try { geminiVoiceState.zeroGain.disconnect(); } catch (e) {} geminiVoiceState.zeroGain = null; }
+  if (geminiVoiceState.workletUrl) { try { URL.revokeObjectURL(geminiVoiceState.workletUrl); } catch (e) {} geminiVoiceState.workletUrl = null; }
+  if (geminiVoiceState.stream) {
+    geminiVoiceState.stream.getTracks().forEach(function (t) { try { t.stop(); } catch (e) {} });
+    geminiVoiceState.stream = null;
+  }
+  if (geminiVoiceState.captureCtx) { try { geminiVoiceState.captureCtx.close(); } catch (e) {} geminiVoiceState.captureCtx = null; }
+  if (geminiVoiceState.playCtx) { try { geminiVoiceState.playCtx.close(); } catch (e) {} geminiVoiceState.playCtx = null; }
+  if (errorMessage) {
+    setGeminiVoiceUi('error', errorMessage);
+  } else {
+    setGeminiVoiceUi('', '');
+  }
+}
+
+function toggleGeminiVoiceMute() {
+  if (!geminiVoiceState.active) { return; }
+  geminiVoiceState.muted = !geminiVoiceState.muted;
+  if (geminiVoiceState.ready) {
+    if (geminiVoiceState.activeSources.length > 0 && !geminiVoiceState.muted) {
+      setGeminiVoiceUi('speaking', 'Speaking');
+    } else {
+      setGeminiVoiceUi(geminiVoiceState.muted ? 'muted' : 'listening', geminiVoiceState.muted ? 'Muted' : 'Listening');
+    }
+  } else {
+    setGeminiVoiceUi('connecting', 'Connecting...');
+  }
+}
+
+function toggleGeminiVoice() {
+  if (geminiVoiceState.active) {
+    stopGeminiVoice();
+  } else {
+    startGeminiVoice();
+  }
+}
+
+window.addEventListener('pagehide', function () {
+  if (geminiVoiceState.active) { stopGeminiVoice(); }
+});

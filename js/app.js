@@ -370,6 +370,22 @@ function initEvents() {
     e.preventDefault();
     submitPopupFollowup();
   });
+  var voiceTopBtn = document.getElementById('voice-toggle-btn');
+  if (voiceTopBtn) {
+    voiceTopBtn.addEventListener('click', function () { toggleGeminiVoice(); });
+  }
+  var voicePopBtn = document.getElementById('gemini-voice-btn');
+  if (voicePopBtn) {
+    voicePopBtn.addEventListener('click', function () { toggleGeminiVoice(); });
+  }
+  var voiceMuteBtn = document.getElementById('gemini-voice-mute');
+  if (voiceMuteBtn) {
+    voiceMuteBtn.addEventListener('click', function () { toggleGeminiVoiceMute(); });
+  }
+  var voiceStopBtn = document.getElementById('gemini-voice-stop');
+  if (voiceStopBtn) {
+    voiceStopBtn.addEventListener('click', function () { stopGeminiVoice(); });
+  }
   var popupInp = document.getElementById('gemini-ask-input');
   if (popupInp) {
     popupInp.addEventListener('input', function () {
@@ -415,6 +431,13 @@ function initEvents() {
     if ((mod || e.altKey) && !e.shiftKey && (e.key === ';' || e.code === 'Semicolon')) {
       e.preventDefault();
       toggleGeminiPopupFocus();
+      return;
+    }
+
+    /* Alt+V toggles Gemini Live voice mode */
+    if (e.altKey && !mod && !e.shiftKey && e.key.toLowerCase() === 'v') {
+      e.preventDefault();
+      toggleGeminiVoice();
       return;
     }
 

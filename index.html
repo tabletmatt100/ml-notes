@@ -7,7 +7,7 @@
   <link rel="icon" href="icon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="katex/katex.min.css">
   <script defer src="katex/katex.min.js"></script>
-  <link rel="stylesheet" href="styles.css?v=11" onerror="if(!this.dataset.retried){this.dataset.retried='1';this.href='styles.css';}">
+  <link rel="stylesheet" href="styles.css?v=12" onerror="if(!this.dataset.retried){this.dataset.retried='1';this.href='styles.css';}">
 </head>
 <body>
   <div class="app-shell">
@@ -27,6 +27,13 @@
           <span class="ai-status-dot"></span>
           <span id="ai-status-text"></span>
         </div>
+        <button type="button" class="icon-btn" id="voice-toggle-btn" aria-label="Toggle Gemini Live voice (Alt+V)" title="Gemini Live voice (Alt+V)" aria-pressed="false">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="9" y="2" width="6" height="12" rx="3"></rect>
+            <path d="M5 10v2a7 7 0 0 0 14 0v-2"></path>
+            <line x1="12" y1="19" x2="12" y2="22"></line>
+          </svg>
+        </button>
         <button type="button" class="icon-btn" id="ink-toggle-btn" aria-label="Toggle stylus ink mode (Alt+I)" title="Stylus ink (Alt+I)" aria-pressed="false">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="M12 20h9"></path>
@@ -211,8 +218,35 @@
     </div>
     <div class="gemini-ask-messages" id="gemini-ask-messages"></div>
     <div class="gemini-queued-list" id="gemini-queued-list" style="display:none;"></div>
+    <div class="gemini-voice-bar" id="gemini-voice-bar" aria-live="polite">
+      <div class="gemini-voice-status-wrap">
+        <span class="gemini-voice-dot" aria-hidden="true"></span>
+        <span class="gemini-voice-status" id="gemini-voice-status">Connecting...</span>
+      </div>
+      <div class="gemini-voice-controls">
+        <button type="button" class="gemini-voice-ctrl-btn" id="gemini-voice-mute" aria-label="Mute microphone" title="Mute microphone">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="9" y="2" width="6" height="12" rx="3"></rect>
+            <path d="M5 10v2a7 7 0 0 0 14 0v-2"></path>
+            <line x1="12" y1="19" x2="12" y2="22"></line>
+          </svg>
+        </button>
+        <button type="button" class="gemini-voice-ctrl-btn" id="gemini-voice-stop" aria-label="End voice session" title="End voice session">
+          <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+            <rect x="6" y="6" width="12" height="12" rx="1.5"></rect>
+          </svg>
+        </button>
+      </div>
+    </div>
     <form class="gemini-ask-form" id="gemini-ask-form">
       <textarea id="gemini-ask-input" rows="1" placeholder="" autocomplete="off"></textarea>
+      <button type="button" id="gemini-voice-btn" aria-label="Start Gemini Live voice (Alt+V)" title="Start Gemini Live voice (Alt+V)">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <rect x="9" y="2" width="6" height="12" rx="3"></rect>
+          <path d="M5 10v2a7 7 0 0 0 14 0v-2"></path>
+          <line x1="12" y1="19" x2="12" y2="22"></line>
+        </svg>
+      </button>
       <button type="submit" id="gemini-ask-send" aria-label="Send">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="square" stroke-linejoin="miter" aria-hidden="true">
           <line x1="12" y1="19" x2="12" y2="5"></line>
@@ -224,9 +258,9 @@
 
   <script src="js/state.js?v=9"></script>
   <script src="js/blocks.js?v=14"></script>
-  <script src="js/ai.js?v=9"></script>
-  <script src="js/ink.js?v=27"></script>
-  <script src="js/ink-ai.js?v=24"></script>
-  <script src="js/app.js?v=10"></script>
+  <script src="js/ai.js?v=10"></script>
+  <script src="js/ink.js?v=28"></script>
+  <script src="js/ink-ai.js?v=25"></script>
+  <script src="js/app.js?v=11"></script>
 </body>
 </html>

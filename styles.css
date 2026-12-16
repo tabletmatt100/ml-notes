@@ -1976,6 +1976,130 @@ a.source-item-title:hover {
   cursor: default;
 }
 
+#gemini-voice-btn {
+  width: 40px;
+  height: 40px;
+  min-width: 40px;
+  min-height: 40px;
+  padding: 0;
+  background: var(--highlight-bg);
+  color: var(--text);
+  border: 1px solid #d4d4d4;
+  border-radius: 4px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+#gemini-voice-btn svg {
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  display: block;
+}
+
+#gemini-voice-btn.is-active {
+  background: var(--active-bg);
+  color: var(--active-text);
+  border-color: var(--border);
+}
+
+.gemini-voice-bar {
+  display: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 8px;
+  margin-bottom: 6px;
+  background: #f4f4f4;
+  border-radius: 4px;
+  flex-shrink: 0;
+}
+
+.gemini-voice-bar.is-visible {
+  display: flex;
+}
+
+.gemini-voice-status-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  flex: 1;
+}
+
+.gemini-voice-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #888;
+  flex-shrink: 0;
+}
+
+.gemini-voice-bar.state-listening .gemini-voice-dot {
+  background: #111;
+}
+
+.gemini-voice-bar.state-speaking .gemini-voice-dot {
+  background: #111;
+  box-shadow: 0 0 0 3px #d4d4d4;
+}
+
+.gemini-voice-bar.state-muted .gemini-voice-dot {
+  background: transparent;
+  border: 1.5px solid #666;
+}
+
+.gemini-voice-bar.state-error .gemini-voice-dot {
+  background: #555;
+}
+
+.gemini-voice-status {
+  font-size: 0.8rem;
+  color: #555;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.gemini-voice-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.gemini-voice-ctrl-btn {
+  width: 30px;
+  height: 28px;
+  min-width: 30px;
+  min-height: 28px;
+  padding: 0;
+  background: #eaeaea;
+  color: var(--text);
+  border: none;
+  border-radius: 4px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.gemini-voice-ctrl-btn svg {
+  width: 15px;
+  height: 15px;
+  margin: 0;
+  display: block;
+}
+
+.gemini-voice-ctrl-btn.is-muted,
+.gemini-voice-ctrl-btn:active {
+  background: var(--active-bg);
+  color: var(--active-text);
+}
+
 @media (max-width: 520px) {
   .topbar {
     padding: 6px 10px;
