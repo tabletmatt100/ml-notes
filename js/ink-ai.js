@@ -1205,7 +1205,7 @@ function renderStrokesOnlyPng(cluster) {
   var pad = 24;
   var srcW = Math.max(32, bbox.width + pad * 2);
   var srcH = Math.max(32, bbox.height + pad * 2);
-  var maxDim = 1024;
+  var maxDim = 1280;
   var scale = Math.min(2, maxDim / Math.max(srcW, srcH));
   if (scale <= 0 || !isFinite(scale)) { scale = 1; }
 
@@ -2743,10 +2743,117 @@ window.onInkStrokeCommitted = function (stroke) {
 
 /* ---------- Hover-Click S Pen OCR (with LaTeX support) ---------- */
 
+function buildNearbyNoteContext(doc, tab, anchorY) {
+  if (!doc || !tab) { return ''; }
+  var lines = [];
+  if (doc.title) { lines.push('Document Title: ' + doc.title); }
+  if (tab.title && tab.title !== 'Notes') { lines.push('Tab: ' + tab.title); }
+
+  var rects = getDomBlockInkRects(tab);
+  var blockById = {};
+  (tab.blocks || []).forEach(function (b) {
+    if (b && b.id) { blockById[b.id] = b; }
+  });
+
+  var scored = [];
+  if (rects.length > 0 && isFinite(anchorY)) {
+    for (var i = 0; i < rects.length; i++) {
+      var r = rects[i];
+      var blk = blockById[r.id];
+      var preview = blk ? getBlockPlainPreview(blk) : (r.text || '');
+      preview = String(preview || '').trim();
+      if (!preview) { continue; }
+      var isHeading = (blk && blk.type === 'text' && /^#{1,3}\s+/.test(preview));
+      var dist = (r.maxY <= anchorY) ? (anchorY - r.maxY) : ((r.minY - anchorY) * 1.8 + 120);
+      scored.push({ idx: i, text: preview, dist: dist, isHeading: isHeading, above: r.minY <= anchorY + 40 });
+    }
+    scored.sort(function (a, b) {
+      if (a.isHeading && a.above && !(b.isHeading && b.above) && a.dist < 900) { return -1; }
+      if (b.isHeading && b.above && !(a.isHeading && a.above) && b.dist < 900) { return 1; }
+      return a.dist - b.dist;
+    });
+    var picked = scored.slice(0, 10);
+    picked.sort(function (a, b) { return a.idx - b.idx; });
+    var totalChars = 0;
+    var ctxBlocks = [];
+    for (var p = 0; p < picked.length; p++) {
+      var txt = picked[p].text.slice(0, 260);
+      if (totalChars + txt.length > 1600) { break; }
+      ctxBlocks.push(txt);
+      totalChars += txt.length;
+    }
+    if (ctxBlocks.length > 0) {
+      lines.push('Nearby Notes (for topic & symbol context):');
+      for (var c = 0; c < ctxBlocks.length; c++) {
+        lines.push('- ' + ctxBlocks[c]);
+      }
+    }
+  } else {
+    var fallback = [];
+    var totalFb = 0;
+    var blks = tab.blocks || [];
+    for (var j = 0; j < blks.length; j++) {
+      var prev = String(getBlockPlainPreview(blks[j]) || '').trim();
+      if (!prev) { continue; }
+      prev = prev.slice(0, 240);
+      if (totalFb + prev.length > 1400) { break; }
+      fallback.push('- ' + prev);
+      totalFb += prev.length;
+    }
+    if (fallback.length > 0) {
+      lines.push('Document Notes (for topic & symbol context):');
+      lines = lines.concat(fallback);
+    }
+  }
+
+  return lines.join('\n');
+}
+
+function looksLikeDiagramCluster(cluster) {
+  if (!Array.isArray(cluster) || cluster.length === 0) { return false; }
+  var cbox = getClusterBBox(cluster);
+  if (cbox.width < 80 && cbox.height < 80) { return false; }
+
+  var largeGeoCount = 0;
+  var tallStrokeCount = 0;
+  var closedLoopCount = 0;
+
+  for (var i = 0; i < cluster.length; i++) {
+    var st = cluster[i];
+    if (!st || !Array.isArray(st.p) || st.p.length < 4) { continue; }
+    var b = getStrokeBBox(st);
+    var pathLen = getStrokePathLength(st);
+
+    /* Large geometric shape (box, circle, axes, long arrow, curve) */
+    if ((b.width >= 55 && b.height >= 40) || b.height >= 65 || (b.width >= 95 && b.height >= 24) || pathLen >= 220) {
+      largeGeoCount++;
+    }
+    if (b.height >= 48) {
+      tallStrokeCount++;
+    }
+
+    /* Check if stroke is a closed or nearly closed loop (box/circle/node) */
+    if (st.p.length >= 12 && b.width >= 26 && b.height >= 22) {
+      var dx = st.p[st.p.length - 2] - st.p[0];
+      var dy = st.p[st.p.length - 1] - st.p[1];
+      var closeDist = Math.hypot(dx, dy);
+      var diag = Math.hypot(b.width, b.height);
+      if (closeDist <= Math.max(24, diag * 0.35) && pathLen >= (b.width + b.height) * 1.25) {
+        closedLoopCount++;
+      }
+    }
+  }
+
+  if (closedLoopCount >= 1 && (cbox.width >= 90 || cbox.height >= 80)) { return true; }
+  if (largeGeoCount >= 2 && cbox.height >= 75) { return true; }
+  if (largeGeoCount >= 1 && tallStrokeCount >= 1 && cbox.width >= 100 && cbox.height >= 85) { return true; }
+  return false;
+}
+
 function buildInkOcrSystemPrompt(isInline) {
   var rules = [
-    'You are a high-precision handwriting and mathematical OCR engine for ml-notes.',
-    'Transcribe the handwritten black ink in the image into clean, well-formatted ml-notes blocks.',
+    'You are a high-precision handwriting OCR engine and technical diagram illustrator for ml-notes (an ML/math learning notebook).',
+    'Convert the handwritten black ink in the image into clean, publication-quality ml-notes blocks, using the provided surrounding note context to understand the topic, terminology, and symbols.',
     '',
     'OUTPUT STRICT JSON ONLY (no markdown fences, no commentary outside JSON):',
     '{"blocks": [ ... ]}',
@@ -2758,15 +2865,17 @@ function buildInkOcrSystemPrompt(isInline) {
 
   if (!isInline) {
     rules.push(
-      '- Drawn diagram, flowchart, tree, plot, geometry figure, architecture box-and-arrow drawing, or labeled sketch: {"type": "html", "title": "Optional short label", "html": "<svg viewBox=\\"0 0 W H\\" ...>...</svg>"}'
+      '- Hand-drawn table: {"type": "table", "headers": ["Col1", "Col2"], "rows": [["r1c1", "r1c2"]]}',
+      '- Drawn diagram, architecture, flowchart, neural network, tree, graph/plot, matrix visual, geometry figure, or labeled sketch: {"type": "html", "title": "Optional short label", "html": "<svg viewBox=\\"0 0 W H\\" ...>...</svg>"}'
     );
   }
 
   rules.push(
     '',
     'FORMATTING & LINE-BREAK RULES:',
+    '- USE NOTE CONTEXT: Use the Document Title and Nearby Notes to disambiguate messy handwriting, domain terms, and math symbols (e.g., Q/K/V, W_q, d_k, LayerNorm, ReLU, softmax, sigma, theta, nabla).',
     '- REFLOW WRAPPED LINES: Handwriting often wraps to a new line simply because the writer ran out of horizontal space. Merge wrapped lines that belong to the same sentence, thought, or list item into a single continuous line with spaces—do NOT preserve arbitrary physical line breaks or insert raw "\\n" inside a text block.',
-    '- LOGICAL BREAKS ONLY: Split into separate blocks only when the content logically calls for it (a heading, a new paragraph or distinct idea, each bullet or numbered list item, a standalone display equation, or a drawn diagram).'
+    '- LOGICAL BREAKS ONLY: Split into separate blocks only when the content logically calls for it (a heading, a new paragraph or distinct idea, each bullet or numbered list item, a standalone display equation, a table, or a drawn diagram).'
   );
 
   if (isInline) {
@@ -2780,12 +2889,23 @@ function buildInkOcrSystemPrompt(isInline) {
       '  - Lists: "- item" for bullet/dashed lists and "1. item" for numbered lists (one item per block).',
       '  - Emphasis: "**term:** ..." for clear label/definition pairs when helpful, without over-bolding.',
       '  - Keep simple standalone formulas or short single-thought notes clean without forcing unnecessary headings.',
-      '- DIAGRAMS & SKETCHES ("html" blocks):',
-      '  - Use an "html" block ONLY when the ink actually contains a drawn diagram, flowchart, graph/axes, tree, geometry figure, circuit, or labeled visual sketch. Never wrap plain text, lists, or standalone equations in HTML.',
+      '- DIAGRAMS & SKETCHES ("html" blocks) — REALIZE THE INTENT, NOT THE IMPERFECTIONS:',
+      '  - Use an "html" block ONLY when the ink actually contains a drawn diagram, flowchart, graph/axes, neural net, tree, geometry figure, matrix visual, circuit, or labeled visual sketch. Never wrap plain text, lists, or standalone equations in HTML.',
       '  - If the ink has both handwritten notes/equations and a drawn diagram, output them in reading order as separate "text"/"math" and "html" blocks.',
-      '  - Render diagrams as static, self-contained HTML with clean inline `<svg viewBox="0 0 W H">` (no `<script>`, no external URLs). Give SVG explicit `viewBox` with comfortable padding so labels never clip.',
-      '  - Use E-ink monochrome/grayscale styling only: `#fff` background, soft gray fills (`#f4f4f4`, `#eaeaea`), crisp strokes (`#111`, `#333`), muted gray secondary lines/labels (`#555`, `#666`, `#ccc`), no heavy drop shadows, `max-width: 100%`.',
-      '  - Preserve all handwritten labels, arrows, axes, and layout relationships faithfully; keep `title` empty unless the drawing has a clear caption/title.'
+      '  - DO NOT TRACE WOBBLY SKETCH IMPERFECTIONS: Treat the user\'s drawing as a rough conceptual blueprint and realize it as a crisp, textbook-grade vector diagram. Discard crooked lines, lopsided symmetry, uneven spacing, double-traced strokes, stray marks, and awkward proportions.',
+      '  - SNAP TO CLEAN GEOMETRY & GRID ALIGNMENT:',
+      '    - Make sibling boxes/nodes identical in size, aligned on clean horizontal/vertical axes with uniform gaps, using crisp `<rect rx="6">` or uniform `<circle>`.',
+      '    - Use straight orthogonal lines or smooth symmetric cubic Bezier curves for arrows/connections, with a shared `<defs><marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" fill="#333"/></marker></defs>`. Terminate every arrow cleanly right at the shape border—never overlapping text or floating disconnected.',
+      '    - For 2D plots/curves/axes/distributions: draw crisp axes with arrowheads, clean tick marks or key reference dashed lines, and smooth mathematically accurate curves (matching the qualitative shape the user drew, e.g., bell curve, sigmoid, convex bowl, decision boundary, loss curve).',
+      '    - For matrices/tensors/grids: draw exact equal-sized cells with clean outer brackets or subtle shaded cells and crisp dimension labels.',
+      '  - TYPOGRAPHY & ZERO CLIPPING:',
+      '    - Give `<svg viewBox="0 0 W H" style="max-width:100%;height:auto;">` generous outer padding (at least 20px on all sides) so no label, arrowhead, or curve ever clips.',
+      '    - Size boxes generously to fit their text (at least ~9px per character + 28px horizontal padding; height >= 36px, or >= 50px for two lines). Center labels cleanly with `text-anchor="middle"` and `dominant-baseline="central"`.',
+      '    - NEVER put raw `$...$` or LaTeX backslashes inside `<svg><text>` (KaTeX does not render inside SVG `<text>`). Instead use crisp Unicode math symbols (`θ`, `α`, `β`, `σ`, `λ`, `μ`, `Σ`, `∇`, `×`, `·`, `⊤`, `²`, `√`, `→`, `≤`, `≥`, `∈`, `ℝ`, `softmax(QKᵀ/√d)`) and `<tspan dy="4" font-size="10">...</tspan>` for subscripts / `<tspan dy="-5" font-size="10">...</tspan>` for superscripts.',
+      '    - Keep the user\'s labels, variables, and structure faithful in meaning, while fixing obvious handwriting legibility quirks using the note context. Keep `title` empty unless the drawing has a clear caption/title.',
+      '  - E-INK GRAYSCALE STYLING:',
+      '    - Static, self-contained HTML with clean inline `<svg>` (no `<script>`, no external URLs).',
+      '    - Palette: `#fff` background, soft gray surface fills (`#f4f4f4`, `#eaeaea`, `#e0e0e0`) to distinguish roles/groups, subtle `#888`/`#bbb` strokes on soft-filled boxes (not heavy black borders everywhere), `#222`/`#333` for primary lines/arrows/curves (`stroke-width="1.5"`), `#111` primary text, `#555`/`#666` muted secondary annotations, `#ccc` light grid/guide lines, no drop shadows.'
     );
   }
 
@@ -2793,7 +2913,7 @@ function buildInkOcrSystemPrompt(isInline) {
     '- Preserve exact math symbols, subscripts, superscripts, fractions, matrices, Greek letters, derivatives, integrals, sums, vectors, and hats/bars.',
     '- NEVER use LaTeX spacing commands like "\\\\quad", "\\\\qquad", "\\\\hspace{...}", or "\\\\phantom{...}" to mimic handwriting indentation, margins, or horizontal gaps. Use normal spaces in text blocks, or split separate expressions into separate blocks.',
     '- Escape all LaTeX backslashes properly for valid JSON (e.g. "\\\\frac{1}{n}\\\\sum_{i=1}^n x_i", "\\\\nabla_{\\\\theta} L").',
-    '- Do not invent content, commentary, or explanations; transcribe and format only what is written.'
+    '- For plain text/math, transcribe accurately without adding unrequested commentary; for diagrams, realize the user\'s intended concept cleanly.'
   );
 
   return rules.join('\n');
@@ -3453,11 +3573,12 @@ function renderHtmlDiagramWithInkPng(htmlTarget, cluster) {
 
 function buildInkDiagramEditSystemPrompt() {
   return [
-    'You are a precision SVG/HTML diagram editor for ml-notes.',
+    'You are a precision SVG/HTML diagram editor and technical illustrator for ml-notes.',
     'The image shows an existing monochrome/grayscale HTML/SVG diagram with the user\'s NEW hand-drawn RED ink strokes overlaid directly on top of it.',
     'The user message also includes:',
-    '1. The exact list of DOM/SVG elements directly touched by the user\'s red strokes.',
-    '2. The exact current HTML/SVG source code (and title, if any) of that diagram.',
+    '1. The surrounding note context (Document Title and Nearby Notes) to help understand technical terms and intent.',
+    '2. The exact list of DOM/SVG elements directly touched by the user\'s red strokes.',
+    '3. The exact current HTML/SVG source code (and title, if any) of that diagram.',
     '',
     'OUTPUT STRICT JSON ONLY (no markdown fences, no commentary outside JSON):',
     '- To update the diagram: {"action": "update", "title": "...", "html": "..."}',
@@ -3468,8 +3589,9 @@ function buildInkDiagramEditSystemPrompt() {
     '- NEVER KEEP CROSSED-OUT TEXT: If the user crossed out / put an X on an existing label AND wrote new red text near it (replacement), you MUST REMOVE the old crossed-out label and put the new text in its place. NEVER keep both the old crossed-out label and the new text.',
     '- USE THE HIT LIST: Carefully check the "ELEMENTS DIRECTLY TOUCHED BY RED INK" list—every element in that list that has a red X, strikethrough, or scribble on it in the image MUST be removed or replaced.',
     '- CLEAN UP DANGLING PARTS: When deleting a node/box/element, also remove arrows or lines attached solely to that deleted part (unless replaced). Keep all untouched parts of the diagram intact.',
-    '- NEW RED DRAWINGS OR TEXT = ADD / REPLACE: If the user drew new shapes, arrows, or handwritten text in red (not a cross-out/scribble), add them cleanly into the SVG/HTML (or use them to replace the crossed-out element).',
-    '- E-INK STYLING: Output static, self-contained HTML/SVG only (no `<script>`, no external URLs). Use monochrome/grayscale palette (`#fff`, `#f4f4f4`, `#eaeaea`, `#ccc`, `#555`, `#111`), no heavy drop shadows, `max-width: 100%`, and clean SVG `viewBox`.'
+    '- REALIZE NEW RED ADDITIONS CLEANLY: If the user drew new shapes, arrows, curves, or handwritten text in red (not a cross-out/scribble), realize them as crisp, grid-aligned, properly sized SVG elements matching the style and proportions of the existing diagram—do NOT copy wobbly hand-drawn imperfections. Expand `viewBox` if needed so nothing clips.',
+    '- NO RAW LATEX IN SVG TEXT: Inside `<svg><text>`, use clean Unicode math symbols (`θ`, `α`, `σ`, `∇`, `×`, `·`, `⊤`, `²`, `√`, `→`) and `<tspan>` sub/superscripts instead of `$...$` or LaTeX backslashes.',
+    '- E-INK STYLING: Output static, self-contained HTML/SVG only (no `<script>`, no external URLs). Use soft grayscale palette (`#fff`, `#f4f4f4`, `#eaeaea`, `#ccc`, `#888`, `#555`, `#333`, `#111`), no heavy drop shadows, `max-width: 100%`, and clean SVG `viewBox` with generous padding.'
   ].join('\n');
 }
 
@@ -3564,12 +3686,18 @@ function ocrEditHtmlDiagram(doc, tab, cluster, htmlTarget) {
   }, 'Editing diagram...', true);
   showStatus('Editing diagram...', true);
 
+  var noteContext = buildNearbyNoteContext(doc, tab, r.minY);
+
   renderHtmlDiagramWithInkPng(htmlTarget, activeCluster).then(function (pngBase64) {
     var userLines = [
       'Apply the RED ink edits shown on top of the diagram in the image to the existing HTML/SVG below.',
       'Remember: any element or text with a red X, cross-out, strikethrough, or scribble MUST be deleted (or replaced if new red text was written for it).',
       'Red ink bounding box (normalized 0..1 relative to diagram): x=' + normInk.x1 + '..' + normInk.x2 + ', y=' + normInk.y1 + '..' + normInk.y2
     ];
+    if (noteContext) {
+      userLines.push('');
+      userLines.push(noteContext);
+    }
     if (hitElements.length > 0) {
       userLines.push('ELEMENTS DIRECTLY TOUCHED BY RED INK:');
       for (var hi = 0; hi < hitElements.length; hi++) {
@@ -3584,7 +3712,7 @@ function ocrEditHtmlDiagram(doc, tab, cluster, htmlTarget) {
     var userText = userLines.join('\n');
 
     return callGeminiGenerate(
-      GEMINI_MODEL_PRIMARY,
+      GEMINI_MODEL_QA,
       apiKey,
       buildInkDiagramEditSystemPrompt(),
       [{
@@ -3664,6 +3792,9 @@ function ocrInkCluster(doc, tab, cluster) {
     return;
   }
   var inlineTarget = findInlineOcrTarget(tab, clusterBox);
+  var isLikelyDiagram = !inlineTarget && looksLikeDiagramCluster(cluster);
+  var modelUsed = isLikelyDiagram ? GEMINI_MODEL_QA : GEMINI_MODEL_PRIMARY;
+  var noteContext = buildNearbyNoteContext(doc, tab, clusterBox.cy);
   var pngBase64 = renderStrokesOnlyPng(cluster);
 
   inkAiInFlight = true;
@@ -3672,29 +3803,66 @@ function ocrInkCluster(doc, tab, cluster) {
     minY: clusterBox.minY - 12,
     maxX: clusterBox.maxX + 12,
     maxY: clusterBox.maxY + 12
-  }, inlineTarget ? 'OCR (inline)...' : 'OCR...', true);
-  showStatus('OCR handwriting...', true);
+  }, inlineTarget ? 'OCR (inline)...' : (isLikelyDiagram ? 'Realizing diagram...' : 'OCR...'), true);
+  showStatus(isLikelyDiagram ? 'Realizing diagram...' : 'OCR handwriting...', true);
+
+  var userPromptText = inlineTarget
+    ? 'Transcribe this handwritten inline continuation into ml-notes blocks, reflowing any wrapped lines.'
+    : (isLikelyDiagram
+      ? 'Understand the concept from the sketch and note context, discard hand-drawing imperfections, and realize any drawn diagram as a crisp, well-aligned, textbook-grade grayscale SVG/HTML block (and transcribe any surrounding handwritten notes/equations as text/math blocks).'
+      : 'Transcribe and format this handwritten note, math, or diagram into clean ml-notes blocks, reflowing wrapped lines. If it contains a drawn diagram, discard rough sketch imperfections and realize it as a crisp, well-aligned grayscale SVG/HTML block.');
+
+  if (noteContext) {
+    userPromptText += '\n\n' + noteContext;
+  }
+
+  var ocrSystemPrompt = buildInkOcrSystemPrompt(Boolean(inlineTarget));
+  var ocrContents = [{
+    role: 'user',
+    parts: [
+      { inlineData: { mimeType: 'image/png', data: pngBase64 } },
+      { text: userPromptText }
+    ]
+  }];
 
   callGeminiGenerate(
-    GEMINI_MODEL_PRIMARY,
+    modelUsed,
     apiKey,
-    buildInkOcrSystemPrompt(Boolean(inlineTarget)),
-    [{
-      role: 'user',
-      parts: [
-        { inlineData: { mimeType: 'image/png', data: pngBase64 } },
-        {
-          text: inlineTarget
-            ? 'Transcribe this handwritten inline continuation into ml-notes blocks, reflowing any wrapped lines.'
-            : 'Transcribe and format this handwritten note, math, or diagram into clean ml-notes blocks, reflowing wrapped lines and rendering any drawn diagram as a clean grayscale SVG/HTML block.'
-        }
-      ]
-    }],
+    ocrSystemPrompt,
+    ocrContents,
     1,
     { useTools: false, jsonMode: true }
   ).then(function (res) {
     var rawBlocks = parseOcrBlocksFromGemini(res.text);
     var normBlocks = sanitizeOcrBlocks(normalizeBlocks(rawBlocks));
+    var hasHtmlDiagram = normBlocks.some(function (b) { return b && b.type === 'html'; });
+
+    /* Safety net: if fast model unexpectedly detected a compact diagram, upgrade it with the stronger model */
+    if (!inlineTarget && modelUsed === GEMINI_MODEL_PRIMARY && hasHtmlDiagram && GEMINI_MODEL_QA && GEMINI_MODEL_QA !== GEMINI_MODEL_PRIMARY) {
+      showInkAiPreviewBox({
+        minX: clusterBox.minX - 12,
+        minY: clusterBox.minY - 12,
+        maxX: clusterBox.maxX + 12,
+        maxY: clusterBox.maxY + 12
+      }, 'Refining diagram...', true);
+      showStatus('Refining diagram...', true);
+      return callGeminiGenerate(
+        GEMINI_MODEL_QA,
+        apiKey,
+        ocrSystemPrompt,
+        ocrContents,
+        1,
+        { useTools: false, jsonMode: true }
+      ).then(function (refinedRes) {
+        var refinedRaw = parseOcrBlocksFromGemini(refinedRes.text);
+        var refinedNorm = sanitizeOcrBlocks(normalizeBlocks(refinedRaw));
+        return refinedNorm.length > 0 ? refinedNorm : normBlocks;
+      }).catch(function () {
+        return normBlocks;
+      });
+    }
+    return normBlocks;
+  }).then(function (normBlocks) {
     if (normBlocks.length === 0) {
       showStatus('Could not recognize handwriting', false, 2400);
       return;
