@@ -1669,7 +1669,7 @@ function focusEditorBottom() {
 /* ---------- Gemini Live Real-Time Voice Mode (BidiGenerateContent) ---------- */
 var GEMINI_LIVE_MODEL_PRIMARY = 'models/gemini-4-live';
 var GEMINI_LIVE_MODEL_FALLBACK = 'models/gemini-2.5-flash-native-audio-latest';
-var GEMINI_LIVE_VOICE_NAME = 'Aoede';
+var GEMINI_LIVE_VOICE_NAME = 'Charon';
 
 var geminiVoiceState = {
   active: false,
@@ -2012,17 +2012,23 @@ function connectGeminiLiveSocket(apiKey, modelName) {
     var srcCtx = formatAttachedSourcesForPrompt(doc);
     var sysPrompt =
       'You are a concise, direct spoken ML & math tutor helping the user with their current note. ' +
+      'Always speak with a natural British English accent. ' +
       'Speak naturally in plain English: do not read raw LaTeX syntax aloud (say "x squared" or "theta" instead of dollar signs or backslashes). ' +
       'Keep answers brief (2 to 4 sentences) unless asked to go deeper.\n\n' +
       (srcCtx ? (srcCtx + '\n\n') : '') +
       serializeTabForAi(doc, tab);
+
+    var speechCfg = { voiceConfig: { prebuiltVoiceConfig: { voiceName: GEMINI_LIVE_VOICE_NAME } } };
+    if (modelName === GEMINI_LIVE_MODEL_PRIMARY) {
+      speechCfg.languageCode = 'en-GB';
+    }
 
     ws.send(JSON.stringify({
       setup: {
         model: modelName,
         generationConfig: {
           responseModalities: ['AUDIO'],
-          speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: GEMINI_LIVE_VOICE_NAME } } }
+          speechConfig: speechCfg
         },
         systemInstruction: { parts: [{ text: sysPrompt }] },
         inputAudioTranscription: {},
