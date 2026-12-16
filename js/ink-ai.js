@@ -1610,16 +1610,34 @@ function findOverlappingQaInput(cluster) {
   return best;
 }
 
-function insertQaBlockClearingInk(curDoc, curTab, qaBlock, anchorId, keptStrokes) {
+function insertQaBlockClearingInk(curDoc, curTab, qaBlock, anchorId, keptStrokes, triggerBox) {
   var isActiveTab = (curDoc.id === state.activeDocId && curTab.id === curDoc.activeTabId);
   var preQaSnap = (isActiveTab && typeof snapshotInkBlockLayout === 'function')
     ? snapshotInkBlockLayout(curTab)
     : null;
 
   var inkMaxY = 0;
-  if (Array.isArray(keptStrokes) && keptStrokes.length > 0) {
-    var box = getClusterBBox(keptStrokes);
+  var aboveInkStrokes = Array.isArray(keptStrokes) ? keptStrokes.slice() : [];
+  if (aboveInkStrokes.length > 0) {
+    var box = getClusterBBox(aboveInkStrokes);
     if (box && isFinite(box.maxY)) { inkMaxY = box.maxY; }
+  }
+  if (triggerBox && isFinite(triggerBox.maxY)) {
+    var remainingInk = getTabInk(curTab);
+    for (var s = 0; s < remainingInk.length; s++) {
+      var st = remainingInk[s];
+      if (!st) { continue; }
+      var sb = getStrokeBBox(st);
+      if (!sb || !isFinite(sb.maxY)) { continue; }
+      if (sb.maxY <= triggerBox.maxY + 14) {
+        if (aboveInkStrokes.indexOf(st) === -1) {
+          aboveInkStrokes.push(st);
+        }
+        if (sb.maxY > inkMaxY) {
+          inkMaxY = sb.maxY;
+        }
+      }
+    }
   }
 
   var anchorLoc = anchorId ? findBlockLoc(curTab, anchorId) : null;
@@ -1652,7 +1670,7 @@ function insertQaBlockClearingInk(curDoc, curTab, qaBlock, anchorId, keptStrokes
         var baseTop = refCanvas ? refCanvas.getBoundingClientRect().top : container.getBoundingClientRect().top;
         var qaTop = qaEl.getBoundingClientRect().top - baseTop;
         if (qaTop < inkMaxY + 12) {
-          var gap = Math.min(600, Math.ceil(inkMaxY + 16 - qaTop));
+          var gap = Math.ceil(inkMaxY + 16 - qaTop);
           if (gap > 0) {
             qaBlock.topGap = gap;
             qaEl.style.marginTop = gap + 'px';
@@ -1662,7 +1680,7 @@ function insertQaBlockClearingInk(curDoc, curTab, qaBlock, anchorId, keptStrokes
       }
     }
     if (preQaSnap && typeof reconcileInkAfterLayoutChange === 'function') {
-      reconcileInkAfterLayoutChange(curTab, preQaSnap, { excludeStrokes: keptStrokes });
+      reconcileInkAfterLayoutChange(curTab, preQaSnap, { excludeStrokes: aboveInkStrokes });
     }
     if (typeof syncInkCanvasSizeAndRedraw === 'function') {
       syncInkCanvasSizeAndRedraw();
@@ -1962,6 +1980,7 @@ function runInkAiOnCluster(doc, tab, seedStroke) {
 
     if (parsed.action === 'answer') {
       pushUndo(curDoc, 'Handwritten question', true);
+      var triggerBoxAnswer = getClusterBBox(cluster);
       var toEraseAnswer = selectStrokesToErase(cluster, parsed.eraseBoxes, ctx, seedStroke);
       var keptAnswerStrokes = cluster.filter(function (st) { return toEraseAnswer.indexOf(st) === -1; });
       removeClusterFromTab(curTab, toEraseAnswer);
@@ -1980,7 +1999,7 @@ function runInkAiOnCluster(doc, tab, seedStroke) {
       };
 
       var anchorId = parsed.anchorBlockId || ctx.anchorBlockId;
-      insertQaBlockClearingInk(curDoc, curTab, qaBlock, anchorId, keptAnswerStrokes);
+      insertQaBlockClearingInk(curDoc, curTab, qaBlock, anchorId, keptAnswerStrokes, triggerBoxAnswer);
       showStatus('Answered handwritten question', false, 2400);
       return;
     }
@@ -2109,12 +2128,27 @@ function runInkAiOnMarkedExplain(doc, tab, target, qPair) {
     if (!curTab) { return; }
 
     pushUndo(curDoc, isUnderline ? 'Explain underlined' : 'Explain circled', true);
-    /* Only keep enclosed handwritten strokes (if any) for vertical clearance; never pass unrelated page ink */
+    /* Keep marked handwritten strokes (if any) for vertical clearance; never pass unrelated page ink */
+    var triggerBoxMarked = getClusterBBox(triggerStrokes);
     var keptStrokes = [];
-    if (!domInfo.snippet && target.kind === 'circle' && target.strokes[0]) {
-      keptStrokes = getEnclosedInkStrokes(target.strokes[0], getTabInk(curTab)).filter(function (st) {
-        return triggerStrokes.indexOf(st) === -1;
-      });
+    if (!domInfo.snippet) {
+      if (target.kind === 'circle' && target.strokes[0]) {
+        keptStrokes = getEnclosedInkStrokes(target.strokes[0], getTabInk(curTab)).filter(function (st) {
+          return triggerStrokes.indexOf(st) === -1;
+        });
+      } else if (target.kind === 'underline' && target.bbox) {
+        var uZone = {
+          minX: target.bbox.minX - 10,
+          maxX: target.bbox.maxX + 10,
+          minY: target.bbox.minY - 56,
+          maxY: target.bbox.maxY + 6
+        };
+        keptStrokes = getTabInk(curTab).filter(function (st) {
+          if (!st || triggerStrokes.indexOf(st) !== -1) { return false; }
+          var sb = getStrokeBBox(st);
+          return sb && boxesOverlapExpanded(sb, uZone, 4, 4);
+        });
+      }
     }
     removeClusterFromTab(curTab, triggerStrokes);
 
@@ -2134,7 +2168,7 @@ function runInkAiOnMarkedExplain(doc, tab, target, qPair) {
     };
 
     var anchorId = parsed.anchorBlockId || suggestedAnchor;
-    insertQaBlockClearingInk(curDoc, curTab, qaBlock, anchorId, keptStrokes);
+    insertQaBlockClearingInk(curDoc, curTab, qaBlock, anchorId, keptStrokes, triggerBoxMarked);
     showStatus(isUnderline ? 'Explained underlined note' : 'Explained circled note', false, 2400);
   }).catch(function (err) {
     var msg = (err && err.message) ? err.message : 'Request failed';
@@ -2652,6 +2686,7 @@ function runInkAiOnCheckmark(doc, tab, checkStroke) {
 
     pushUndo(curDoc, 'Check work', true);
     /* Remove only the trigger checkmark; keep all of the user's handwritten notes and typed text untouched */
+    var triggerBoxCheck = getClusterBBox(contextCluster);
     var keptCheckStrokes = contextCluster.filter(function (st) { return st !== checkStroke; });
     removeClusterFromTab(curTab, [checkStroke]);
 
@@ -2671,7 +2706,7 @@ function runInkAiOnCheckmark(doc, tab, checkStroke) {
     };
 
     var anchorId = parsed.anchorBlockId || ctx.anchorBlockId;
-    insertQaBlockClearingInk(curDoc, curTab, qaBlock, anchorId, keptCheckStrokes);
+    insertQaBlockClearingInk(curDoc, curTab, qaBlock, anchorId, keptCheckStrokes, triggerBoxCheck);
     var statusLabel = parsed.verdict === 'correct' ? 'Looks correct!' : 'Checked work';
     showStatus(statusLabel, false, 2400);
   }).catch(function (err) {

@@ -426,22 +426,47 @@ function reconcileInkAfterLayoutChange(tab, oldSnap, opts) {
   var oldLastBot = oldSnap.lastContentBottom;
   var newLastBot = newSnap.lastContentBottom;
 
+  /* Precompute stroke vertical bounds once */
+  var strokeInfo = new Array(tab.ink.length);
+  for (var si = 0; si < tab.ink.length; si++) {
+    var s0 = tab.ink[si];
+    if (!s0 || !Array.isArray(s0.p) || s0.p.length < 2) { continue; }
+    if (s0.id && excludeIds[s0.id]) { continue; }
+    var sMinY = Infinity;
+    var sMaxY = -Infinity;
+    for (var sp = 1; sp < s0.p.length; sp += 2) {
+      var sy = s0.p[sp];
+      if (sy < sMinY) { sMinY = sy; }
+      if (sy > sMaxY) { sMaxY = sy; }
+    }
+    if (!isFinite(sMinY)) { continue; }
+    strokeInfo[si] = {
+      minY: sMinY,
+      maxY: sMaxY,
+      cy: (sMinY + sMaxY) * 0.5,
+      dy: 0,
+      attachedToBlock: false
+    };
+  }
+
+  var firstNewTop = Infinity;
+  for (var fi = 0; fi < newItems.length; fi++) {
+    if (newItems[fi].hasContent && newItems[fi].top < firstNewTop) {
+      firstNewTop = newItems[fi].top;
+    }
+  }
+
   /* Compute a single rigid-body delta for all strokes that sat below all typed/AI content */
   var belowDelta = 0;
   if (oldLastBot > 0 && newLastBot > 0 && Math.abs(newLastBot - oldLastBot) >= 2) {
     belowDelta = newLastBot - oldLastBot;
     if (belowDelta > 0) {
       var extraClear = 0;
-      for (var c = 0; c < tab.ink.length; c++) {
-        var cst = tab.ink[c];
-        if (!cst || !Array.isArray(cst.p) || cst.p.length < 2) { continue; }
-        if (cst.id && excludeIds[cst.id]) { continue; }
-        var cMinY = Infinity;
-        for (var cp = 1; cp < cst.p.length; cp += 2) {
-          if (cst.p[cp] < cMinY) { cMinY = cst.p[cp]; }
-        }
-        if (cMinY >= oldLastBot - 6) {
-          var gap = cMinY - oldLastBot;
+      for (var c = 0; c < strokeInfo.length; c++) {
+        var ci = strokeInfo[c];
+        if (!ci) { continue; }
+        if (ci.minY >= oldLastBot - 6) {
+          var gap = ci.minY - oldLastBot;
           if (gap < 10) {
             extraClear = Math.max(extraClear, 10 - gap);
           }
@@ -449,49 +474,36 @@ function reconcileInkAfterLayoutChange(tab, oldSnap, opts) {
       }
       belowDelta += extraClear;
     }
-  } else if (oldLastBot === 0 && newLastBot > 0) {
-    /* Page had only handwriting before; if new AI/typed content overlaps it, shift handwriting below */
+  } else if (oldLastBot === 0 && newLastBot > 0 && isFinite(firstNewTop)) {
+    /* Page had only handwriting before; shift only handwriting at or below the new content's top */
     var minOverlapY = Infinity;
-    for (var c2 = 0; c2 < tab.ink.length; c2++) {
-      var cst2 = tab.ink[c2];
-      if (!cst2 || !Array.isArray(cst2.p) || cst2.p.length < 2) { continue; }
-      if (cst2.id && excludeIds[cst2.id]) { continue; }
-      var c2MinY = Infinity;
-      for (var cp2 = 1; cp2 < cst2.p.length; cp2 += 2) {
-        if (cst2.p[cp2] < c2MinY) { c2MinY = cst2.p[cp2]; }
+    for (var c2 = 0; c2 < strokeInfo.length; c2++) {
+      var ci2 = strokeInfo[c2];
+      if (!ci2) { continue; }
+      if (ci2.maxY >= firstNewTop - 6 && ci2.minY < minOverlapY) {
+        minOverlapY = ci2.minY;
       }
-      if (c2MinY < minOverlapY) { minOverlapY = c2MinY; }
     }
-    if (isFinite(minOverlapY) && minOverlapY < newLastBot + 10) {
-      belowDelta = (newLastBot + 10) - minOverlapY;
+    if (isFinite(minOverlapY) && minOverlapY < newLastBot + 12) {
+      belowDelta = (newLastBot + 12) - minOverlapY;
     }
   }
 
-  var movedAny = false;
-  for (var i = 0; i < tab.ink.length; i++) {
-    var st = tab.ink[i];
-    if (!st || !Array.isArray(st.p) || st.p.length < 2) { continue; }
-    if (st.id && excludeIds[st.id]) { continue; }
+  /* Phase 1: Track existing block movements and below-document rigid shifts */
+  for (var i = 0; i < strokeInfo.length; i++) {
+    var info = strokeInfo[i];
+    if (!info) { continue; }
 
-    var minY = Infinity;
-    var maxY = -Infinity;
-    for (var p = 1; p < st.p.length; p += 2) {
-      var y = st.p[p];
-      if (y < minY) { minY = y; }
-      if (y > maxY) { maxY = y; }
-    }
-    if (!isFinite(minY)) { continue; }
-    var cy = (minY + maxY) * 0.5;
-    var dy = 0;
-
-    if ((oldLastBot > 0 && minY >= oldLastBot - 6) || (oldLastBot === 0 && belowDelta > 0)) {
-      dy = belowDelta;
-    } else {
+    if (oldLastBot > 0 && info.minY >= oldLastBot - 6) {
+      info.dy = belowDelta;
+    } else if (oldLastBot === 0 && belowDelta > 0 && info.maxY >= firstNewTop - 6) {
+      info.dy = belowDelta;
+    } else if (oldLastBot > 0) {
       var overlapBlock = null;
       for (var j = 0; j < oldItems.length; j++) {
         var ob = oldItems[j];
         if (!ob.hasContent || !newById[ob.id]) { continue; }
-        if (cy >= ob.top - 4 && cy <= ob.bottom + 4) {
+        if (info.cy >= ob.top - 4 && info.cy <= ob.bottom + 4) {
           overlapBlock = ob;
           break;
         }
@@ -499,33 +511,76 @@ function reconcileInkAfterLayoutChange(tab, oldSnap, opts) {
       if (overlapBlock) {
         var nb = newById[overlapBlock.id];
         var dTop = nb.top - overlapBlock.top;
-        if (Math.abs(dTop) >= 2) { dy = dTop; }
+        if (Math.abs(dTop) >= 2) { info.dy = dTop; }
+        info.attachedToBlock = true;
       } else {
         var aboveBlock = null;
         for (var k = 0; k < oldItems.length; k++) {
           var ab = oldItems[k];
           if (!ab.hasContent || !newById[ab.id]) { continue; }
-          if (ab.bottom <= minY + 6) {
+          if (ab.bottom <= info.minY + 6) {
             aboveBlock = ab;
           }
         }
         if (aboveBlock) {
           var newAbove = newById[aboveBlock.id];
           var dBot = newAbove.bottom - aboveBlock.bottom;
-          if (Math.abs(dBot) >= 2) { dy = dBot; }
-          for (var m = 0; m < newItems.length; m++) {
-            var ni = newItems[m];
-            if (!ni.hasContent || oldSnap.byId[ni.id]) { continue; }
-            if (ni.top >= newAbove.bottom - 8 && ni.top < maxY + dy + 6 && ni.bottom > minY + dy - 6) {
-              dy = (ni.bottom + 10) - minY;
-            }
+          if (Math.abs(dBot) >= 2) { info.dy = dBot; }
+        }
+      }
+    }
+  }
+
+  /* Phase 2: Rigid-body clearance so newly inserted or expanded blocks never cover handwritten notes */
+  for (var m = 0; m < newItems.length; m++) {
+    var ni = newItems[m];
+    if (!ni.hasContent) { continue; }
+    var oldNi = oldSnap.byId[ni.id];
+    var bandTop = null;
+    var bandBottom = ni.bottom;
+    if (!oldNi || !oldNi.hasContent) {
+      bandTop = ni.top;
+    } else {
+      var oldMovedBottom = oldNi.bottom + (ni.top - oldNi.top);
+      if (ni.bottom - oldMovedBottom > 2) {
+        bandTop = oldMovedBottom - 4;
+      }
+    }
+    if (bandTop === null) { continue; }
+
+    var minHitY = Infinity;
+    for (var s1 = 0; s1 < strokeInfo.length; s1++) {
+      var st1 = strokeInfo[s1];
+      if (!st1) { continue; }
+      var curMin1 = st1.minY + st1.dy;
+      var curMax1 = st1.maxY + st1.dy;
+      if (curMax1 > bandTop - 4 && curMin1 < bandBottom + 10) {
+        if (curMin1 < minHitY) { minHitY = curMin1; }
+      }
+    }
+    if (isFinite(minHitY)) {
+      var shift = (bandBottom + 12) - minHitY;
+      if (shift > 0) {
+        for (var s2 = 0; s2 < strokeInfo.length; s2++) {
+          var st2 = strokeInfo[s2];
+          if (!st2) { continue; }
+          var curMin2 = st2.minY + st2.dy;
+          if (curMin2 >= minHitY - 2 && (!st2.attachedToBlock || curMin2 < bandBottom + 10)) {
+            st2.dy += shift;
           }
         }
       }
     }
+  }
 
+  var movedAny = false;
+  for (var a = 0; a < strokeInfo.length; a++) {
+    var stA = strokeInfo[a];
+    if (!stA) { continue; }
+    var dy = stA.dy;
     if (Math.abs(dy) >= 2) {
-      if (minY + dy < 4) { dy = 4 - minY; }
+      if (stA.minY + dy < 4) { dy = 4 - stA.minY; }
+      var st = tab.ink[a];
       for (var q = 1; q < st.p.length; q += 2) {
         st.p[q] = round1(st.p[q] + dy);
       }
